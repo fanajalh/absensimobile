@@ -1,0 +1,546 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+
+import 'avatar_store.dart';
+
+class ApiException implements Exception {
+  final String message;
+  final int? statusCode;
+
+  ApiException(this.message, {this.statusCode});
+
+  @override
+  String toString() => message;
+}
+
+class ApiService {
+  static final ApiService instance = ApiService._();
+  ApiService._();
+
+  static const _tokenKey = 'gs_sanctum_token';
+  static const _baseUrlKey = 'gs_base_url';
+  static const _pendingProfileKey = 'gs_pending_profile';
+  static const _envBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
+
+  static String get defaultBaseUrl {
+    final configured = _envBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (configured.isNotEmpty) {
+      return configured;
+    }
+    if (kIsWeb) {
+      final host = Uri.base.host;
+      if (host.isNotEmpty &&
+          (host == 'localhost' ||
+              host == '127.0.0.1' ||
+              host.startsWith('192.168.') ||
+              host.startsWith('10.') ||
+              RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(host))) {
+        return 'http://$host:8000/api/v1';
+      }
+      return 'http://127.0.0.1:8000/api/v1';
+    }
+    return 'http://10.0.2.2:8000/api/v1';
+  }
+
+  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  String? _cachedToken;
+  String? _cachedBaseUrl;
+  Map<String, dynamic>? _cachedPendingProfile;
+  String? _inMemoryPendingEmail;
+  String? _inMemoryPendingPassword;
+
+  /// Defensive JSON helpers preventing runtime type-cast crashes (e.g. PHP `[]` vs `{}` or numeric strings).
+  static Map<String, dynamic>? asMap(dynamic v) {
+    if (v is Map<String, dynamic>) return v;
+    if (v is Map) return Map<String, dynamic>.from(v);
+    return null;
+  }
+
+  static List<dynamic> asList(dynamic v) => v is List<dynamic> ? v : const [];
+
+  static int asInt(dynamic v, [int fallback = 0]) {
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    if (v is String) {
+      final parsed = num.tryParse(v.trim());
+      if (parsed != null) return parsed.toInt();
+    }
+    return fallback;
+  }
+
+  static double? asDouble(dynamic v) {
+    if (v is double) return v;
+    if (v is num) return v.toDouble();
+    if (v is String) return double.tryParse(v.trim());
+    return null;
+  }
+
+  Future<String?> _safeRead(String key) async {
+    try {
+      return await _storage.read(key: key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _safeWrite(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+    } catch (_) {}
+  }
+
+  Future<void> _safeDelete(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } catch (_) {}
+  }
+
+  Future<String> getBaseUrl() async {
+    if (_cachedBaseUrl != null) return _cachedBaseUrl!;
+    final saved = await _safeRead(_baseUrlKey);
+    if (kIsWeb && saved != null) {
+      final currentHost = Uri.base.host;
+      final isLanHost = currentHost.isNotEmpty &&
+          currentHost != 'localhost' &&
+          currentHost != '127.0.0.1' &&
+          (currentHost.startsWith('192.168.') ||
+              currentHost.startsWith('10.') ||
+              RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(currentHost));
+      final isSavedLocalhost = saved.contains('127.0.0.1') || saved.contains('localhost');
+      if (isLanHost && isSavedLocalhost) {
+        _cachedBaseUrl = defaultBaseUrl;
+        return _cachedBaseUrl!;
+      }
+    }
+    _cachedBaseUrl = (saved != null && saved.isNotEmpty) ? saved : defaultBaseUrl;
+    return _cachedBaseUrl!;
+  }
+
+  Future<void> setBaseUrl(String url) async {
+    final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
+    _cachedBaseUrl = cleaned;
+    await _safeWrite(_baseUrlKey, cleaned);
+  }
+
+  Future<String?> getToken() async {
+    _cachedToken ??= await _safeRead(_tokenKey);
+    return _cachedToken;
+  }
+
+  Future<void> saveToken(String token) async {
+    _cachedToken = token;
+    await _safeWrite(_tokenKey, token);
+  }
+
+  Future<void> clearToken() async {
+    _cachedToken = null;
+    await _safeDelete(_tokenKey);
+  }
+
+  Future<void> savePendingProfile(
+    Map<String, dynamic> profile, {
+    String? emailForRecheck,
+    String? passwordForRecheck,
+  }) async {
+    _cachedPendingProfile = Map<String, dynamic>.from(profile);
+    if (emailForRecheck != null && passwordForRecheck != null) {
+      _inMemoryPendingEmail = emailForRecheck;
+      _inMemoryPendingPassword = passwordForRecheck;
+    }
+    final g = profile['gender']?.toString();
+    if (g != null && g.isNotEmpty) {
+      await AvatarStore.instance.setGender(g);
+    }
+    await _safeWrite(_pendingProfileKey, jsonEncode(_cachedPendingProfile));
+  }
+
+  Future<Map<String, dynamic>?> getPendingProfile() async {
+    if (_cachedPendingProfile != null) return _cachedPendingProfile;
+    final raw = await _safeRead(_pendingProfileKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      final map = asMap(decoded);
+      if (map != null) {
+        _cachedPendingProfile = map;
+        return _cachedPendingProfile;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> clearPendingProfile() async {
+    _cachedPendingProfile = null;
+    _inMemoryPendingEmail = null;
+    _inMemoryPendingPassword = null;
+    await _safeDelete(_pendingProfileKey);
+  }
+
+  Future<bool> hasAnySession() async {
+    final token = await getToken();
+    if (token != null && token.isNotEmpty) return true;
+    final pending = await getPendingProfile();
+    return pending != null;
+  }
+
+  /// Checks whether a pending student account has now been approved by Admin.
+  /// Returns true when the account is APPROVED and ready to use all features.
+  Future<bool> recheckApproval() async {
+    final token = await getToken();
+    if (token != null && token.isNotEmpty) {
+      try {
+        final res = await me();
+        final user = asMap(res['user']);
+        final student = asMap(user?['student']);
+        final status = (student?['status']?.toString() ?? 'APPROVED').toUpperCase();
+        if (status == 'APPROVED') {
+          await clearPendingProfile();
+          return true;
+        }
+        await savePendingProfile({
+          'name': user?['name']?.toString() ?? '',
+          'email': user?['email']?.toString() ?? '',
+          'school': student?['school']?.toString() ?? '',
+          'major': student?['major']?.toString() ?? '',
+          'gender': student?['gender']?.toString() ?? '',
+          'start_date': student?['start_date']?.toString() ?? '',
+          'end_date': student?['end_date']?.toString() ?? '',
+          'has_laptop': student?['has_laptop'],
+          'is_boarding': student?['is_boarding'],
+          'status': status,
+        });
+        return false;
+      } on ApiException catch (e) {
+        if (e.statusCode == 403 && e.message.toUpperCase().contains('PENDING')) {
+          return false;
+        }
+        rethrow;
+      }
+    }
+
+    if (_inMemoryPendingEmail != null && _inMemoryPendingPassword != null) {
+      try {
+        final data = await login(_inMemoryPendingEmail!, _inMemoryPendingPassword!);
+        final user = asMap(data['user']);
+        final student = asMap(user?['student']);
+        final status = (student?['status']?.toString() ?? 'APPROVED').toUpperCase();
+        if (status == 'APPROVED') {
+          await clearPendingProfile();
+          return true;
+        }
+        return false;
+      } on ApiException catch (e) {
+        if (e.statusCode == 403 && e.message.toUpperCase().contains('PENDING')) {
+          return false;
+        }
+        rethrow;
+      }
+    }
+
+    return false;
+  }
+
+  Future<Map<String, String>> _headers({bool auth = true}) async {
+    final headers = <String, String>{
+      'Accept': 'application/json',
+    };
+    if (auth) {
+      final token = await getToken();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+    return headers;
+  }
+
+  Map<String, dynamic> _parseResponse(http.Response res) {
+    Map<String, dynamic> body = {};
+    try {
+      final decoded = jsonDecode(res.body);
+      if (decoded is Map<String, dynamic>) body = decoded;
+    } catch (_) {}
+
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return body;
+    }
+
+    String message = body['message']?.toString() ?? 'Terjadi kesalahan (${res.statusCode})';
+    if (body['errors'] is Map<String, dynamic>) {
+      final errors = body['errors'] as Map<String, dynamic>;
+      for (final val in errors.values) {
+        if (val is List && val.isNotEmpty) {
+          message = val.first.toString();
+          break;
+        }
+      }
+    }
+    throw ApiException(message, statusCode: res.statusCode);
+  }
+
+  Future<Map<String, dynamic>> login(String email, String password) async {
+    final base = await getBaseUrl();
+    final res = await http.post(
+      Uri.parse('$base/auth/login'),
+      headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'email': email,
+        'password': password,
+        'device_name': kIsWeb ? 'griyasoft-web' : 'griyasoft-flutter',
+      }),
+    );
+    final data = _parseResponse(res);
+    final token = data['token']?.toString();
+    if (token != null && token.isNotEmpty) {
+      await saveToken(token);
+    }
+    final user = asMap(data['user']);
+    final student = asMap(user?['student']);
+    final gender = student?['gender']?.toString();
+    if (gender != null && gender.isNotEmpty) {
+      await AvatarStore.instance.setGender(gender);
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> getRegisterOptions() async {
+    final base = await getBaseUrl();
+    final res = await http.get(
+      Uri.parse('$base/auth/register-options'),
+      headers: {'Accept': 'application/json'},
+    );
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> registerStudent(Map<String, dynamic> payload) async {
+    final base = await getBaseUrl();
+    final res = await http.post(
+      Uri.parse('$base/auth/register'),
+      headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
+      body: jsonEncode(payload),
+    );
+    final data = _parseResponse(res);
+    final token = data['token']?.toString();
+    if (token != null && token.isNotEmpty) {
+      await saveToken(token);
+    }
+    final user = asMap(data['user']);
+    final student = asMap(user?['student']);
+    final gender = student?['gender']?.toString();
+    if (gender != null && gender.isNotEmpty) {
+      await AvatarStore.instance.setGender(gender);
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> me() async {
+    final base = await getBaseUrl();
+    final res = await http.get(Uri.parse('$base/auth/me'), headers: await _headers());
+    final data = _parseResponse(res);
+    final user = asMap(data['user']);
+    final student = asMap(user?['student']);
+    final gender = student?['gender']?.toString();
+    if (gender != null && gender.isNotEmpty) {
+      await AvatarStore.instance.setGender(gender);
+    }
+    return data;
+  }
+
+  Future<void> logout() async {
+    try {
+      final token = await getToken();
+      if (token != null && token.isNotEmpty) {
+        final base = await getBaseUrl();
+        await http.post(Uri.parse('$base/auth/logout'), headers: await _headers());
+      }
+    } catch (_) {}
+    await clearToken();
+    await clearPendingProfile();
+    await AvatarStore.instance.clearSession();
+  }
+
+  Future<Map<String, dynamic>> getTodayAttendance() async {
+    final base = await getBaseUrl();
+    final res = await http.get(Uri.parse('$base/attendance/today'), headers: await _headers());
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> submitAttendance({
+    required bool isCheckOut,
+    required double latitude,
+    required double longitude,
+    required XFile photo,
+    String? notes,
+  }) async {
+    final base = await getBaseUrl();
+    final endpoint = isCheckOut ? 'check-out' : 'check-in';
+    final req = http.MultipartRequest('POST', Uri.parse('$base/attendance/$endpoint'));
+    req.headers.addAll(await _headers());
+    req.fields['latitude'] = latitude.toString();
+    req.fields['longitude'] = longitude.toString();
+    if (notes != null && notes.isNotEmpty) req.fields['notes'] = notes;
+    final bytes = await photo.readAsBytes();
+    req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: photo.name.isEmpty ? 'selfie.jpg' : photo.name));
+
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> getAttendanceHistory({String? month}) async {
+    final base = await getBaseUrl();
+    final query = month != null ? '?month=$month' : '';
+    final res = await http.get(Uri.parse('$base/attendance/history$query'), headers: await _headers());
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> submitLeave({
+    required String status,
+    required String notes,
+    String? startDate,
+    String? endDate,
+    XFile? attachment,
+  }) async {
+    final base = await getBaseUrl();
+    final req = http.MultipartRequest('POST', Uri.parse('$base/attendance/leave'));
+    req.headers.addAll(await _headers());
+    req.fields['status'] = status;
+    req.fields['notes'] = notes;
+    if (startDate != null && startDate.isNotEmpty) {
+      req.fields['start_date'] = startDate;
+      req.fields['date'] = startDate;
+    }
+    if (endDate != null && endDate.isNotEmpty) {
+      req.fields['end_date'] = endDate;
+    }
+    if (attachment != null) {
+      final bytes = await attachment.readAsBytes();
+      req.files.add(http.MultipartFile.fromBytes('attachment', bytes, filename: attachment.name.isEmpty ? 'lampiran.jpg' : attachment.name));
+    }
+
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _parseResponse(res);
+  }
+
+  Future<List<dynamic>> getJournals() async {
+    final base = await getBaseUrl();
+    final res = await http.get(Uri.parse('$base/student/journals'), headers: await _headers());
+    return asList(_parseResponse(res)['data']);
+  }
+
+  Future<Map<String, dynamic>> submitJournal({
+    String? title,
+    required String activity,
+    String? obstacles,
+    String? progress,
+    String? date,
+    XFile? photo,
+  }) async {
+    final base = await getBaseUrl();
+    final req = http.MultipartRequest('POST', Uri.parse('$base/student/journals'));
+    req.headers.addAll(await _headers());
+    if (title != null && title.trim().isNotEmpty) req.fields['title'] = title.trim();
+    req.fields['activity'] = activity;
+    if (obstacles != null && obstacles.trim().isNotEmpty) req.fields['obstacles'] = obstacles.trim();
+    if (progress != null && progress.trim().isNotEmpty) req.fields['progress'] = progress.trim();
+    if (date != null && date.isNotEmpty) req.fields['date'] = date;
+    if (photo != null) {
+      final bytes = await photo.readAsBytes();
+      req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: photo.name.isEmpty ? 'jurnal.jpg' : photo.name));
+    }
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _parseResponse(res);
+  }
+
+  Future<List<dynamic>> getProjects() async {
+    final base = await getBaseUrl();
+    final res = await http.get(Uri.parse('$base/student/projects'), headers: await _headers());
+    return asList(_parseResponse(res)['data']);
+  }
+
+  Future<Map<String, dynamic>> submitProject({
+    required String name,
+    required String description,
+    String? category,
+    String? projectUrl,
+    XFile? file,
+  }) async {
+    final base = await getBaseUrl();
+    final req = http.MultipartRequest('POST', Uri.parse('$base/student/projects'));
+    req.headers.addAll(await _headers());
+    req.fields['name'] = name;
+    req.fields['description'] = description;
+    if (category != null && category.trim().isNotEmpty) req.fields['category'] = category.trim();
+    if (projectUrl != null && projectUrl.trim().isNotEmpty) req.fields['project_url'] = projectUrl.trim();
+    if (file != null) {
+      final bytes = await file.readAsBytes();
+      req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: file.name.isEmpty ? 'proyek.jpg' : file.name));
+    }
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> getPayments() async {
+    final base = await getBaseUrl();
+    final res = await http.get(Uri.parse('$base/student/payments'), headers: await _headers());
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> uploadPaymentProof({
+    required int paymentId,
+    required XFile proof,
+    String? notes,
+  }) async {
+    final base = await getBaseUrl();
+    final req = http.MultipartRequest('POST', Uri.parse('$base/student/payments/$paymentId/proof'));
+    req.headers.addAll(await _headers());
+    if (notes != null && notes.trim().isNotEmpty) req.fields['notes'] = notes.trim();
+    final bytes = await proof.readAsBytes();
+    req.files.add(http.MultipartFile.fromBytes('proof', bytes, filename: proof.name.isEmpty ? 'bukti.jpg' : proof.name));
+
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> payAllPayments({
+    required XFile proof,
+    String? notes,
+  }) async {
+    final base = await getBaseUrl();
+    final req = http.MultipartRequest('POST', Uri.parse('$base/student/payments/pay-all'));
+    req.headers.addAll(await _headers());
+    if (notes != null && notes.trim().isNotEmpty) req.fields['notes'] = notes.trim();
+    final bytes = await proof.readAsBytes();
+    req.files.add(http.MultipartFile.fromBytes('proof', bytes, filename: proof.name.isEmpty ? 'bukti-lunas.jpg' : proof.name));
+
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> submitTestimonial({
+    required String quote,
+    required int rating,
+    XFile? photo,
+  }) async {
+    final base = await getBaseUrl();
+    final req = http.MultipartRequest('POST', Uri.parse('$base/student/testimonials'));
+    req.headers.addAll(await _headers());
+    req.fields['quote'] = quote;
+    req.fields['rating'] = rating.toString();
+    if (photo != null) {
+      final bytes = await photo.readAsBytes();
+      req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: photo.name.isEmpty ? 'foto.jpg' : photo.name));
+    }
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _parseResponse(res);
+  }
+}

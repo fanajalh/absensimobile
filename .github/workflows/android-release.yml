@@ -1,0 +1,563 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'LICENSE'
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: 'Mode build APK (auto = pakai Shorebird jika sudah aktif, selainnya Flutter)'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - flutter
+          - shorebird
+      api_base_url:
+        description: 'Override default API URL Laravel (opsional, contoh: https://api.domain.com/api/v1)'
+        required: false
+        default: ''
+        type: string
+      release_notes:
+        description: 'Catatan rilis yang tampil di popup update & GitHub Release (opsional)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+  JAVA_VERSION: '17'
+  GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=768m'
+
+jobs:
+  build-android-release:
+    name: Build & Publish APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: 1. Checkout repository
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: 2. Validate project, version & build mode
+        id: meta
+        shell: bash
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          INPUT_BUILD_MODE: ${{ github.event.inputs.build_mode || 'auto' }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+
+          ci_parse_version
+          ci_check_shorebird_state
+
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "full_version=${FULL_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "shorebird_ready=${SHOREBIRD_READY}" >> "$GITHUB_OUTPUT"
+
+          # Tentukan mode build (flutter vs shorebird)
+          USE_SHOREBIRD="false"
+          if [[ "$INPUT_BUILD_MODE" == "shorebird" ]]; then
+            if [[ "$SHOREBIRD_READY" != "true" ]]; then
+              if [[ -z "${SHOREBIRD_TOKEN:-}" ]]; then
+                ci_fail "ERR-SB-01" "GitHub Secrets > SHOREBIRD_TOKEN" \
+                  "Mode Shorebird dipilih tapi SHOREBIRD_TOKEN kosong" \
+                  "Jalankan 'shorebird login:ci' di PC lalu simpan token ke Settings > Secrets and variables > Actions > SHOREBIRD_TOKEN, atau pilih build_mode = auto/flutter."
+              fi
+              ci_fail "ERR-SB-02" "shorebird.yaml / pubspec.yaml" \
+                "Konfigurasi Shorebird belum lengkap" \
+                "${SHOREBIRD_REASON}"
+            fi
+            USE_SHOREBIRD="true"
+          elif [[ "$INPUT_BUILD_MODE" == "auto" && "$SHOREBIRD_READY" == "true" ]]; then
+            USE_SHOREBIRD="true"
+          fi
+          echo "use_shorebird=${USE_SHOREBIRD}" >> "$GITHUB_OUTPUT"
+
+          # Jika push branch biasa (bukan tag & bukan manual) DAN Shorebird aktif:
+          # hanya build APK penuh jika pubspec/android/workflow berubah (Dart-only ditangani shorebird-patch.yml).
+          SKIP_BUILD="false"
+          if [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "branch" && "$USE_SHOREBIRD" == "true" ]]; then
+            if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+              CHANGED="$(git diff --name-only "$BEFORE_SHA" "$CURRENT_SHA" 2>/dev/null || echo 'android/')"
+              if ! printf '%s\n' "$CHANGED" | grep -qE '^(pubspec\.yaml|pubspec\.lock|shorebird\.yaml|android/|\.github/workflows/android-release\.yml)'; then
+                SKIP_BUILD="true"
+              fi
+            fi
+          fi
+          echo "skip_build=${SKIP_BUILD}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            RELEASE_TAG="$REF_NAME"
+          else
+            RELEASE_TAG="v${VERSION_NAME}-b${BUILD_NUMBER}"
+          fi
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+          echo "Detected version : ${FULL_VERSION}"
+          echo "Release tag      : ${RELEASE_TAG}"
+          echo "Shorebird ready  : ${SHOREBIRD_READY} (${SHOREBIRD_REASON:-OK})"
+          echo "Use Shorebird    : ${USE_SHOREBIRD}"
+          echo "Skip full build  : ${SKIP_BUILD}"
+
+          if [[ "$SKIP_BUILD" == "true" ]]; then
+            {
+              echo "## ⏭️ Build APK Penuh Dilewati (Ditangani Shorebird OTA)"
+              echo ""
+              echo "Commit ini hanya mengubah kode Dart/asset tanpa mengubah \`pubspec.yaml\` atau folder \`android/\`."
+              echo "Workflow **Shorebird OTA Patch (Android)** yang akan mengirim update langsung ke APK tanpa halaman keamanan."
+              echo ""
+              echo "- Untuk memaksa build APK penuh, naikkan \`version:\` di \`pubspec.yaml\`, push tag \`v*\`, atau klik **Run workflow**."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: 3. Set up Java 17
+        id: java
+        if: steps.meta.outputs.skip_build != 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+
+      - name: 4. Set up Flutter ${{ env.FLUTTER_VERSION }}
+        id: flutter
+        if: steps.meta.outputs.skip_build != 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: 5. Install Flutter dependencies
+        id: pubget
+        if: steps.meta.outputs.skip_build != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+          if ! flutter pub get 2>&1 | tee /tmp/pubget.log; then
+            ci_fail "ERR-PUB-01" "pubspec.yaml (flutter pub get)" \
+              "Gagal mengunduh dependency Flutter" \
+              "Periksa kecocokan versi SDK Dart/Flutter (${FLUTTER_VERSION}) dan daftar package di pubspec.yaml." \
+              "/tmp/pubget.log"
+          fi
+
+      - name: 6. Analyze Dart code
+        id: analyze
+        if: steps.meta.outputs.skip_build != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+          if ! flutter analyze --no-fatal-infos 2>&1 | tee /tmp/analyze.log; then
+            ci_fail "ERR-LINT-01" "lib/ (flutter analyze)" \
+              "Ditemukan error/warning kode Dart" \
+              "Jalankan 'flutter analyze' di PC, perbaiki baris file yang ditunjukkan di log di bawah, lalu push ulang." \
+              "/tmp/analyze.log"
+          fi
+
+      - name: 7. Configure & verify Android release signing
+        id: signing
+        if: steps.meta.outputs.skip_build != 'true'
+        shell: bash
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KS_STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+
+          MISSING=()
+          SET_COUNT=0
+          for var in KS_B64 KS_ALIAS KS_KEY_PASS KS_STORE_PASS; do
+            if [[ -n "${!var:-}" ]]; then
+              SET_COUNT=$((SET_COUNT + 1))
+            else
+              case "$var" in
+                KS_B64) MISSING+=("ANDROID_KEYSTORE_BASE64") ;;
+                KS_ALIAS) MISSING+=("ANDROID_KEY_ALIAS") ;;
+                KS_KEY_PASS) MISSING+=("ANDROID_KEY_PASSWORD") ;;
+                KS_STORE_PASS) MISSING+=("ANDROID_STORE_PASSWORD") ;;
+              esac
+            fi
+          done
+
+          if [[ "$SET_COUNT" -eq 0 ]]; then
+            echo "signed_mode=debug" >> "$GITHUB_OUTPUT"
+            ci_warn "WARN-SIGN-01" "Memakai Debug Keystore (Mode Prototype)" \
+              "4 secret keystore belum diisi. APK tetap dibangun memakai debug key (aman untuk presentasi, tapi tambahkan 4 secret keystore agar update APK berikutnya bisa menimpa tanpa uninstall)."
+            exit 0
+          fi
+
+          if [[ "$SET_COUNT" -lt 4 ]]; then
+            ci_fail "ERR-SIGN-01" "GitHub Secrets (Android Keystore)" \
+              "Secret Android Keystore hanya terisi sebagian ($SET_COUNT/4)" \
+              "Lengkapi secret yang masih kosong di Settings > Secrets and variables > Actions: ${MISSING[*]}"
+          fi
+
+          if ! printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 --decode > android/app/upload-keystore.jks 2>/tmp/ks_decode.log; then
+            ci_fail "ERR-SIGN-02" "Secret ANDROID_KEYSTORE_BASE64" \
+              "Gagal decode Base64 keystore" \
+              "Encode ulang file .jks ke Base64 satu baris tanpa spasi/baris baru (lihat .github/SETUP_RELEASE.md) lalu update secret ANDROID_KEYSTORE_BASE64." \
+              "/tmp/ks_decode.log"
+          fi
+
+          if [[ ! -s android/app/upload-keystore.jks ]]; then
+            ci_fail "ERR-SIGN-02" "Secret ANDROID_KEYSTORE_BASE64" \
+              "File keystore hasil decode kosong (0 byte)" \
+              "Periksa kembali isi secret ANDROID_KEYSTORE_BASE64."
+          fi
+
+          if ! keytool -list -keystore android/app/upload-keystore.jks -storepass "$KS_STORE_PASS" -alias "$KS_ALIAS" >/tmp/ks_verify.log 2>&1; then
+            ci_fail "ERR-SIGN-03" "android/app/upload-keystore.jks (keytool verify)" \
+              "Password keystore atau key alias salah" \
+              "Pastikan ANDROID_STORE_PASSWORD, ANDROID_KEY_PASSWORD, dan ANDROID_KEY_ALIAS persis sama dengan saat membuat keystore." \
+              "/tmp/ks_verify.log"
+          fi
+
+          {
+            printf 'storePassword=%s\n' "$KS_STORE_PASS"
+            printf 'keyPassword=%s\n' "$KS_KEY_PASS"
+            printf 'keyAlias=%s\n' "$KS_ALIAS"
+            printf 'storeFile=upload-keystore.jks\n'
+          } > android/key.properties
+
+          echo "signed_mode=release" >> "$GITHUB_OUTPUT"
+          echo "Release keystore verified successfully."
+
+      - name: 8a. Set up Shorebird CLI (when active)
+        id: setup_shorebird
+        if: steps.meta.outputs.skip_build != 'true' && steps.meta.outputs.use_shorebird == 'true'
+        uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      - name: 8b. Build Android Release APK
+        id: build
+        if: steps.meta.outputs.skip_build != 'true'
+        shell: bash
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          USE_SHOREBIRD: ${{ steps.meta.outputs.use_shorebird }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          VAR_API_URL: ${{ vars.API_BASE_URL || '' }}
+          INPUT_API_URL: ${{ github.event.inputs.api_base_url || '' }}
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+
+          EFFECTIVE_API_URL="${INPUT_API_URL:-$VAR_API_URL}"
+          VERSION_JSON_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json"
+
+          DART_DEFINES=(
+            "--dart-define=UPDATE_VERSION_URL=${VERSION_JSON_URL}"
+            "--dart-define=APP_VERSION=${VERSION_NAME}"
+            "--dart-define=APP_BUILD=${BUILD_NUMBER}"
+          )
+          if [[ -n "$EFFECTIVE_API_URL" ]]; then
+            DART_DEFINES+=("--dart-define=API_BASE_URL=${EFFECTIVE_API_URL}")
+          fi
+
+          if [[ "$USE_SHOREBIRD" == "true" ]]; then
+            echo "Building release APK via Shorebird (OTA enabled)..."
+            if ! shorebird release android \
+              --artifact=apk \
+              --flutter-version="${FLUTTER_VERSION}" \
+              --no-confirm \
+              -- \
+              "${DART_DEFINES[@]}" 2>&1 | tee /tmp/build.log; then
+              if grep -qiE 'unauthorized|401|invalid.*token' /tmp/build.log; then
+                ci_fail "ERR-SB-03" "Secret SHOREBIRD_TOKEN (shorebird release)" \
+                  "Token Shorebird tidak valid atau kadaluarsa" \
+                  "Jalankan 'shorebird login:ci' ulang lalu perbarui secret SHOREBIRD_TOKEN." \
+                  "/tmp/build.log"
+              elif grep -qiE 'already exists' /tmp/build.log; then
+                ci_fail "ERR-SB-09" "pubspec.yaml (version: ${VERSION_NAME}+${BUILD_NUMBER})" \
+                  "Release Shorebird versi ${VERSION_NAME}+${BUILD_NUMBER} sudah ada" \
+                  "Naikkan version di pubspec.yaml (mis. tambah build number +1) untuk APK baru, atau jalankan workflow 'Shorebird OTA Patch' untuk patch saja." \
+                  "/tmp/build.log"
+              elif grep -qiE 'flutter version|not supported|unknown version' /tmp/build.log; then
+                ci_fail "ERR-SB-08" ".github/workflows/android-release.yml (FLUTTER_VERSION=${FLUTTER_VERSION})" \
+                  "Versi Flutter belum didukung Shorebird" \
+                  "Ubah FLUTTER_VERSION atau jalankan sementara dengan build_mode = flutter." \
+                  "/tmp/build.log"
+              else
+                ci_fail "ERR-BUILD-02" "shorebird release android / android/" \
+                  "Gagal build APK via Shorebird" \
+                  "Cek log Gradle/Shorebird di bawah. Jika error R8/Gradle, cek android/app/build.gradle.kts dan proguard-rules.pro." \
+                  "/tmp/build.log"
+              fi
+            fi
+          else
+            echo "Building universal release APK via Flutter..."
+            if ! flutter build apk --release "${DART_DEFINES[@]}" 2>&1 | tee /tmp/build.log; then
+              if grep -qiE 'key\.properties|ERR-GRADLE|signing' /tmp/build.log; then
+                ci_fail "ERR-SIGN-04" "android/app/build.gradle.kts (signingConfigs)" \
+                  "Konfigurasi signing Gradle gagal" \
+                  "Periksa android/app/build.gradle.kts dan 4 secret Android Keystore." \
+                  "/tmp/build.log"
+              elif grep -qiE 'OutOfMemoryError|Java heap space|Metaspace' /tmp/build.log; then
+                ci_fail "ERR-BUILD-03" "android/gradle.properties (JVM memory)" \
+                  "Gradle kehabisan memori saat compile/R8" \
+                  "Naikkan -Xmx di android/gradle.properties atau GRADLE_OPTS di workflow." \
+                  "/tmp/build.log"
+              elif grep -qiE 'Missing classes detected|R8' /tmp/build.log; then
+                ci_fail "ERR-BUILD-04" "android/app/proguard-rules.pro (R8 minify)" \
+                  "R8 gagal memproses class saat minify" \
+                  "Tambahkan rule -dontwarn / -keep class yang hilang ke android/app/proguard-rules.pro." \
+                  "/tmp/build.log"
+              else
+                ci_fail "ERR-BUILD-01" "flutter build apk --release" \
+                  "Gagal mengkompilasi Android Release APK" \
+                  "Periksa baris error Kotlin/Gradle/Dart di ringkasan log di bawah." \
+                  "/tmp/build.log"
+              fi
+            fi
+          fi
+
+      - name: 9. Package APK & generate version.json
+        id: pkg
+        if: steps.meta.outputs.skip_build != 'true'
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          SIGNED_MODE: ${{ steps.signing.outputs.signed_mode }}
+          USE_SHOREBIRD: ${{ steps.meta.outputs.use_shorebird }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes || '' }}
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          if [[ ! -f "$APK_SRC" ]]; then
+            ls -la build/app/outputs/flutter-apk/ 2>&1 || true
+            ci_fail "ERR-OUT-01" "$APK_SRC" \
+              "File APK hasil build tidak ditemukan" \
+              "Build selesai tetapi app-release.apk tidak muncul. Pastikan tidak memakai flag --split-per-abi saat build APK universal."
+          fi
+
+          rm -rf dist && mkdir -p dist
+          cp "$APK_SRC" dist/griyasoft-pkl.apk
+
+          (cd dist && sha256sum griyasoft-pkl.apk > SHA256SUMS.txt)
+          APK_BYTES="$(stat -c%s dist/griyasoft-pkl.apk)"
+          APK_SHA256="$(awk '{print $1}' dist/SHA256SUMS.txt)"
+          APK_SIZE_MB="$(awk "BEGIN {printf \"%.1f\", ${APK_BYTES}/1048576}")"
+
+          COMMIT_MSG="$(git log -1 --pretty=%s 2>/dev/null || echo 'Update Griyasoft PKL')"
+          NOTES="${INPUT_NOTES:-$COMMIT_MSG}"
+
+          export APK_BYTES APK_SHA256 APK_SIZE_MB NOTES
+          python3 - <<'PY'
+          import datetime, json, os
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          payload = {
+              "app_name": "Griyasoft PKL",
+              "application_id": "id.griyasoft.griyasoft_absensi",
+              "version": os.environ["VERSION_NAME"],
+              "build_number": int(os.environ["BUILD_NUMBER"]),
+              "tag": os.environ["RELEASE_TAG"],
+              "signing": os.environ["SIGNED_MODE"],
+              "shorebird_enabled": os.environ["USE_SHOREBIRD"] == "true",
+              "download_url": f"https://github.com/{repo}/releases/latest/download/griyasoft-pkl.apk",
+              "apk_filename": "griyasoft-pkl.apk",
+              "apk_size_bytes": int(os.environ["APK_BYTES"]),
+              "apk_size_mb": os.environ["APK_SIZE_MB"],
+              "sha256": os.environ["APK_SHA256"],
+              "release_notes": os.environ["NOTES"],
+              "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("dist/version.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PY
+
+          cat > /tmp/release_notes.md <<EOF
+          ## Griyasoft PKL v${VERSION_NAME} (Build ${BUILD_NUMBER})
+
+          - **Catatan:** ${NOTES}
+          - **Ukuran APK:** ${APK_SIZE_MB} MB (Universal — semua HP Android)
+          - **Signing:** \`${SIGNED_MODE}\`
+          - **Shorebird OTA:** \`${USE_SHOREBIRD}\`
+          - **SHA-256:** \`${APK_SHA256}\`
+
+          ### Link Download Tetap (untuk Website Laravel)
+          - APK: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/griyasoft-pkl.apk
+          - Metadata JSON: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json
+          EOF
+
+          echo "apk_size_mb=${APK_SIZE_MB}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          cat dist/version.json
+
+      - name: 10. Upload APK workflow artifact
+        id: artifact
+        if: steps.meta.outputs.skip_build != 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: griyasoft-pkl-v${{ steps.meta.outputs.version_name }}-b${{ steps.meta.outputs.build_number }}
+          path: |
+            dist/griyasoft-pkl.apk
+            dist/version.json
+            dist/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 11. Publish to GitHub Releases (latest)
+        id: release
+        if: steps.meta.outputs.skip_build != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+
+          TITLE="Griyasoft PKL v${VERSION_NAME} (Build ${BUILD_NUMBER})"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Updating existing release ${RELEASE_TAG}..."
+            if ! gh release upload "$RELEASE_TAG" \
+              dist/griyasoft-pkl.apk \
+              dist/version.json \
+              dist/SHA256SUMS.txt \
+              --clobber 2>&1 | tee /tmp/release.log; then
+              ci_fail "ERR-REL-02" "GitHub Releases ($RELEASE_TAG)" \
+                "Gagal mengunggah file APK ke release yang sudah ada" \
+                "Pastikan Settings > Actions > General > Workflow permissions = Read and write permissions." \
+                "/tmp/release.log"
+            fi
+            if ! gh release edit "$RELEASE_TAG" \
+              --title "$TITLE" \
+              --notes-file /tmp/release_notes.md \
+              --latest 2>&1 | tee /tmp/release_edit.log; then
+              ci_fail "ERR-REL-01" "GitHub Releases ($RELEASE_TAG)" \
+                "Gagal memperbarui metadata release" \
+                "Periksa permission 'contents: write' di Settings > Actions > General." \
+                "/tmp/release_edit.log"
+            fi
+          else
+            echo "Creating new release ${RELEASE_TAG}..."
+            if ! gh release create "$RELEASE_TAG" \
+              dist/griyasoft-pkl.apk \
+              dist/version.json \
+              dist/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file /tmp/release_notes.md \
+              --latest 2>&1 | tee /tmp/release.log; then
+              if grep -qiE '403|Resource not accessible|permission' /tmp/release.log; then
+                ci_fail "ERR-REL-01" "GitHub Settings > Actions > Workflow permissions" \
+                  "Izin membuat GitHub Release ditolak (403)" \
+                  "Buka GitHub repo > Settings > Actions > General > Workflow permissions > pilih 'Read and write permissions' > Save." \
+                  "/tmp/release.log"
+              fi
+              ci_fail "ERR-REL-01" "GitHub Releases ($RELEASE_TAG)" \
+                "Gagal membuat GitHub Release" \
+                "Periksa log GitHub CLI di bawah." \
+                "/tmp/release.log"
+            fi
+          fi
+
+      - name: 12. Write release summary
+        if: success() && steps.meta.outputs.skip_build != 'true'
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          SIGNED_MODE: ${{ steps.signing.outputs.signed_mode }}
+          USE_SHOREBIRD: ${{ steps.meta.outputs.use_shorebird }}
+          APK_SIZE_MB: ${{ steps.pkg.outputs.apk_size_mb }}
+        run: |
+          {
+            echo "## ✅ APK Berhasil Dipublish — v${VERSION_NAME} (Build ${BUILD_NUMBER})"
+            echo ""
+            echo "| Info | Nilai |"
+            echo "|---|---|"
+            echo "| **Tag Release** | \`${RELEASE_TAG}\` (Latest) |"
+            echo "| **Ukuran APK** | ${APK_SIZE_MB} MB (Universal) |"
+            echo "| **Signing Mode** | \`${SIGNED_MODE}\` |"
+            echo "| **Shorebird OTA** | \`${USE_SHOREBIRD}\` |"
+            echo "| **Link Download Laravel** | \`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/griyasoft-pkl.apk\` |"
+            echo "| **Link Version JSON** | \`https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json\` |"
+            echo ""
+            if [[ "$SIGNED_MODE" == "debug" ]]; then
+              echo "> [!WARNING]"
+              echo "> Build ini memakai **debug keystore** (aman untuk prototype presentasi). Tambahkan 4 secret keystore (lihat \`.github/SETUP_RELEASE.md\`) supaya update APK berikutnya bisa menimpa versi lama tanpa uninstall."
+              echo ""
+            fi
+            if [[ "$USE_SHOREBIRD" != "true" ]]; then
+              echo "> [!NOTE]"
+              echo "> Shorebird OTA belum aktif. Lihat \`.github/SETUP_RELEASE.md\` jika ingin update Dart otomatis tanpa halaman izin Android."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary keystore files
+        if: always()
+        shell: bash
+        run: rm -f android/app/upload-keystore.jks android/key.properties
+
+      - name: Catch-all failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          if [[ ! -f /tmp/ci_reported_error ]]; then
+            {
+              echo "## ❌ Build Gagal — \`ERR-CI-99\`"
+              echo ""
+              echo "Terjadi error di langkah persiapan runner (di luar script validasi)."
+              echo ""
+              echo "| Step | Status |"
+              echo "|---|---|"
+              echo "| Checkout | \`${{ steps.checkout.outcome }}\` |"
+              echo "| Meta / Version | \`${{ steps.meta.outcome }}\` |"
+              echo "| Setup Java | \`${{ steps.java.outcome }}\` |"
+              echo "| Setup Flutter | \`${{ steps.flutter.outcome }}\` |"
+              echo "| Flutter Pub Get | \`${{ steps.pubget.outcome }}\` |"
+              echo "| Flutter Analyze | \`${{ steps.analyze.outcome }}\` |"
+              echo "| Signing | \`${{ steps.signing.outcome }}\` |"
+              echo "| Setup Shorebird | \`${{ steps.setup_shorebird.outcome }}\` |"
+              echo "| Build APK | \`${{ steps.build.outcome }}\` |"
+              echo "| Package & JSON | \`${{ steps.pkg.outcome }}\` |"
+              echo "| Upload Artifact | \`${{ steps.artifact.outcome }}\` |"
+              echo "| Publish Release | \`${{ steps.release.outcome }}\` |"
+              echo ""
+              echo "Buka step yang berstatus \`failure\` di daftar sebelah kiri untuk detail lengkap."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=[ERR-CI-99] Workflow step gagal::Cek tabel status step di Summary workflow ini."
+          fi

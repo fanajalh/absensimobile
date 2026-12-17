@@ -1,0 +1,1117 @@
+import 'dart:async';
+
+import 'package:camera/camera.dart';
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+
+import '../core/api_service.dart';
+import '../core/avatar_store.dart';
+import '../core/theme.dart';
+import '../core/widgets.dart';
+import 'attendance_history_screen.dart';
+import 'journal_screen.dart';
+import 'selfie_camera_screen.dart';
+import 'student_modules_screens.dart';
+
+/// Polished Sporty Editorial Blue + Acid-Lime + Jet-Black Mobile Dashboard.
+class DashboardScreen extends StatefulWidget {
+  final void Function(int tabIndex) onSelectTab;
+  const DashboardScreen({super.key, required this.onSelectTab});
+
+  @override
+  State<DashboardScreen> createState() => DashboardScreenState();
+}
+
+class DashboardScreenState extends State<DashboardScreen> {
+  Map<String, dynamic>? _user;
+  Map<String, dynamic>? _todayData;
+  int _journalsCount = 0;
+  int _unpaidCount = 0;
+  bool _hasTodayJournal = false;
+  Position? _position;
+  bool _loading = true;
+  bool _refreshingLocation = false;
+  bool _submitting = false;
+  DateTime _now = DateTime.now();
+  Timer? _clockTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    AvatarStore.instance.load();
+    CharacterIllustration.precache(const [
+      'assets/characters/journal_notes.svg',
+      'assets/characters/testimonial.svg',
+    ]);
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+    _loadAll();
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadAll({bool showFullLoader = true}) async {
+    if (showFullLoader && mounted) setState(() => _loading = true);
+    try {
+      final results = await Future.wait([
+        ApiService.instance.me(),
+        ApiService.instance.getTodayAttendance(),
+        ApiService.instance.getJournals().catchError((_) => <dynamic>[]),
+        ApiService.instance.getPayments().catchError((_) => <String, dynamic>{}),
+      ]);
+      if (!mounted) return;
+      final meRes = ApiService.asMap(results[0]);
+      final todayRes = ApiService.asMap(results[1]);
+      final journals = ApiService.asList(results[2]);
+      final paymentsRes = ApiService.asMap(results[3]);
+      final paymentItems = ApiService.asList(paymentsRes?['data']);
+      final unpaidCount = paymentItems.where((p) {
+        final item = ApiService.asMap(p);
+        final st = item?['status']?.toString() ?? '';
+        return st == 'BELUM' || st == 'PENDING';
+      }).length;
+      final todayStr = '${_now.year}-${_now.month.toString().padLeft(2, '0')}-${_now.day.toString().padLeft(2, '0')}';
+
+      setState(() {
+        _user = ApiService.asMap(meRes?['user']);
+        _todayData = todayRes;
+        _journalsCount = journals.length;
+        _unpaidCount = unpaidCount;
+        _hasTodayJournal = journals.any((j) => ApiService.asMap(j)?['date']?.toString() == todayStr);
+      });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+    if (mounted) _fetchLocation();
+  }
+
+  Future<void> _fetchLocation() async {
+    if (!mounted) return;
+    setState(() => _refreshingLocation = true);
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return;
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      ).timeout(const Duration(seconds: 4));
+      if (mounted) setState(() => _position = pos);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _refreshingLocation = false);
+    }
+  }
+
+  Future<void> triggerCheckAction() async {
+    final hasIn = _todayData?['has_checked_in'] == true;
+    final hasOut = _todayData?['has_checked_out'] == true;
+    if (hasIn && hasOut) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Presensi hari ini sudah selesai (Masuk & Pulang).')),
+      );
+      return;
+    }
+
+    if (_position == null) {
+      await _fetchLocation();
+      if (!mounted) return;
+    }
+
+    final schedule = ApiService.asMap(_todayData?['schedule']);
+    final fallbackLat = ApiService.asDouble(schedule?['latitude']) ?? -7.39;
+    final fallbackLng = ApiService.asDouble(schedule?['longitude']) ?? 109.69;
+    final useLat = _position?.latitude ?? fallbackLat;
+    final useLng = _position?.longitude ?? fallbackLng;
+    final hasLiveGps = _position != null;
+
+    final photo = await Navigator.of(context).push<XFile?>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => SelfieCameraScreen(
+          title: hasIn ? 'Absen Pulang' : 'Absen Masuk',
+          statusLabel: hasLiveGps
+              ? 'GPS aktif · Kamera langsung in-app'
+              : 'Tanpa GPS · Lokasi kantor (mode testing)',
+          statusOk: hasLiveGps,
+        ),
+      ),
+    );
+    if (photo == null || !mounted) return;
+
+    setState(() => _submitting = true);
+    try {
+      final res = await ApiService.instance.submitAttendance(
+        isCheckOut: hasIn,
+        latitude: useLat,
+        longitude: useLng,
+        photo: photo,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res['message']?.toString() ?? 'Presensi tercatat!'), backgroundColor: AppColors.emerald),
+      );
+      await _loadAll(showFullLoader: false);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _openMapScreen() {
+    final schedule = ApiService.asMap(_todayData?['schedule']);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AttendanceMapScreen(schedule: schedule, position: _position, onCheckAction: triggerCheckAction),
+      ),
+    );
+  }
+
+  void _pushScreen(Widget screen) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
+  }
+
+  void _showPhotoPreview({
+    required String title,
+    required String time,
+    required String distance,
+    String? photoUrl,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(color: AppColors.lime, borderRadius: BorderRadius.circular(999)),
+                  child: Text('$time WIB', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.charcoal)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(distance, style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+            const SizedBox(height: 14),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                height: 220,
+                width: double.infinity,
+                color: AppColors.canvas,
+                alignment: Alignment.center,
+                child: (photoUrl != null && photoUrl.isNotEmpty)
+                    ? Image.network(
+                        photoUrl,
+                        width: double.infinity,
+                        height: 220,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.verified_user_rounded, size: 42, color: AppColors.emerald),
+                            SizedBox(height: 8),
+                            Text('Presensi terverifikasi', style: TextStyle(fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      )
+                    : const Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.verified_user_rounded, size: 42, color: AppColors.emerald),
+                          SizedBox(height: 8),
+                          Text('Presensi tercatat tanpa foto lampiran', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _greeting() {
+    final h = _now.hour;
+    if (h < 11) return 'Selamat Pagi';
+    if (h < 15) return 'Selamat Siang';
+    if (h < 18) return 'Selamat Sore';
+    return 'Selamat Malam';
+  }
+
+  String _formatDistance(double? meters) {
+    if (meters == null) return 'GPS...';
+    if (meters >= 1000) return '${(meters / 1000).toStringAsFixed(1)} km';
+    return '${meters.round()} m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: AppLoadingIndicator());
+
+    final student = ApiService.asMap(_user?['student']);
+    final schedule = ApiService.asMap(_todayData?['schedule']);
+    final attendance = ApiService.asMap(_todayData?['attendance']);
+    final hasIn = _todayData?['has_checked_in'] == true;
+    final hasOut = _todayData?['has_checked_out'] == true;
+    final isDone = hasIn && hasOut;
+
+    final userName = (_user?['name']?.toString() ?? '').trim().isEmpty ? 'Siswa PKL' : _user!['name'].toString().trim();
+    final studentGender = student?['gender']?.toString();
+
+    final officeLat = ApiService.asDouble(schedule?['latitude']) ?? -7.39;
+    final officeLng = ApiService.asDouble(schedule?['longitude']) ?? 109.69;
+    final radiusMeters = ApiService.asDouble(schedule?['radius_meters']) ?? 100.0;
+    double? dist;
+    if (_position != null) {
+      dist = Geolocator.distanceBetween(_position!.latitude, _position!.longitude, officeLat, officeLng);
+    }
+    final isWithin = dist != null && dist <= radiusMeters;
+
+    const dayNames = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    final stripDays = List.generate(7, (i) => _now.subtract(Duration(days: 3 - i)));
+
+    final hh = _now.hour.toString().padLeft(2, '0');
+    final mm = _now.minute.toString().padLeft(2, '0');
+    final ss = _now.second.toString().padLeft(2, '0');
+
+    return CharacterRefreshIndicator(
+      onRefresh: () => _loadAll(showFullLoader: false),
+      child: MobileMaxWidth(
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 32),
+          children: [
+            // ================================================================
+            // 1. ELECTRIC ROYAL BLUE HEADER + 7-DAY STRIP
+            // ================================================================
+            AppBlueHeader(
+              borderRadius: 30,
+              padding: EdgeInsets.fromLTRB(16, MediaQuery.paddingOf(context).top + 14, 16, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            UserAvatarView(
+                              size: 46,
+                              gender: studentGender,
+                              borderColor: AppColors.lime,
+                              borderWidth: 2.2,
+                              onTap: () => showAvatarPickerSheet(context, gender: studentGender),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: BouncyTap(
+                                onTap: () => _pushScreen(const ProfileScreen()),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _greeting(),
+                                      style: TextStyle(color: AppColors.lime.withValues(alpha: 0.95), fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.2),
+                                    ),
+                                    Text(
+                                      userName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: -0.2),
+                                    ),
+                                    Text(
+                                      student?['school']?.toString() ?? 'Peserta PKL',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryChip,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _BlueHeaderIcon(
+                              onTap: _refreshingLocation ? null : _fetchLocation,
+                              child: _refreshingLocation
+                                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                                  : const Icon(Icons.refresh_rounded, color: Colors.white, size: 18),
+                            ),
+                            const SizedBox(width: 4),
+                            _BlueHeaderIcon(
+                              onTap: _openMapScreen,
+                              child: const Icon(Icons.location_on_rounded, color: AppColors.lime, size: 18),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Kalender PKL',
+                        style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: -0.3),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: AppColors.primaryChip,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '${monthNames[_now.month - 1]} ${_now.year}',
+                          style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 11),
+
+                  // 7-Day Vertical Pill Calendar Strip
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: stripDays.map((d) {
+                      final isToday = d.day == _now.day && d.month == _now.month;
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 7),
+                            decoration: BoxDecoration(
+                              color: isToday ? AppColors.lime : AppColors.primaryTile,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Column(
+                              children: [
+                                Text(
+                                  dayNames[d.weekday - 1],
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: isToday ? AppColors.charcoal : Colors.white.withValues(alpha: 0.82),
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Container(
+                                  width: 26,
+                                  height: 26,
+                                  decoration: BoxDecoration(
+                                    color: isToday ? AppColors.limeSoft : Colors.transparent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    '${d.day}',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: isToday ? AppColors.charcoal : Colors.white,
+                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                                if (isToday) ...[
+                                  const SizedBox(height: 3),
+                                  Container(
+                                    width: 5,
+                                    height: 5,
+                                    decoration: BoxDecoration(
+                                      color: hasIn ? AppColors.emerald : AppColors.charcoal.withValues(alpha: 0.35),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // ================================================================
+            // 2. HORIZONTAL WHITE PILL MENU STRIP
+            // ================================================================
+            SizedBox(
+              height: 42,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  BouncyTap(
+                    onTap: _openMapScreen,
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: const BoxDecoration(
+                        color: AppColors.lime,
+                        shape: BoxShape.circle,
+                        boxShadow: AppShadows.subtlePill,
+                      ),
+                      child: const Icon(Icons.my_location_rounded, color: AppColors.charcoal, size: 19),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Riwayat', icon: Icons.bar_chart_rounded, onTap: () => _pushScreen(const AttendanceHistoryScreen(asPushedPage: true))),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Jurnal', icon: Icons.menu_book_rounded, onTap: () => _pushScreen(const JournalScreen())),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Izin', icon: Icons.event_note_rounded, onTap: () => _pushScreen(const LeaveScreen())),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Proyek', icon: Icons.folder_open_rounded, onTap: () => widget.onSelectTab(2)),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Tagihan', icon: Icons.payments_outlined, onTap: () => widget.onSelectTab(1)),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Testimoni', icon: Icons.star_outline_rounded, onTap: () => _pushScreen(const TestimonialScreen())),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Profil', icon: Icons.person_outline_rounded, onTap: () => _pushScreen(const ProfileScreen())),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // ================================================================
+            // 3. ACID-LIME FRAMED HERO ATTENDANCE SCOREBOARD CARD
+            // ================================================================
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FadeSlideIn(
+                delayMs: 30,
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.lime,
+                    borderRadius: BorderRadius.circular(28),
+                    boxShadow: AppShadows.softCard,
+                  ),
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(6, 2, 6, 12),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Presensi Hari Ini',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3),
+                                  ),
+                                  const SizedBox(height: 1),
+                                  Text(
+                                    'Shift ${schedule?['check_in_start'] ?? '07:00'} – ${schedule?['check_out_start'] ?? '16:00'} WIB',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.charcoal.withValues(alpha: 0.72)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: AppColors.charcoal,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    isDone ? 'Selesai' : (hasIn ? 'Aktif' : 'Belum Absen'),
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Flexible(
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 28,
+                                        height: 28,
+                                        decoration: const BoxDecoration(color: AppColors.surfaceSoft, shape: BoxShape.circle),
+                                        child: const Icon(Icons.business_rounded, color: AppColors.primary, size: 15),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Flexible(
+                                        child: Text(
+                                          schedule?['name']?.toString() ?? 'Griyasoft HQ',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                BouncyTap(
+                                  onTap: _openMapScreen,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: dist == null
+                                          ? AppColors.surfaceSecondary
+                                          : (isWithin ? AppColors.emeraldSoft : AppColors.roseSoft),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      dist == null ? 'GPS...' : '${isWithin ? "Valid" : "Di Luar"} · ${_formatDistance(dist)}',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: dist == null ? AppColors.textMuted : (isWithin ? AppColors.emerald : AppColors.rose),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+
+                            const SizedBox(height: 16),
+
+                            // Scoreboard-Style Lime Digital Clock Boxes (full width flush left & right)
+                            Row(
+                              children: [
+                                Expanded(child: _ScoreDigitBox(digits: hh)),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 6),
+                                  child: Text(':', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
+                                ),
+                                Expanded(child: _ScoreDigitBox(digits: mm)),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 6),
+                                  child: Text(':', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
+                                ),
+                                Expanded(child: _ScoreDigitBox(digits: ss, muted: true)),
+                              ],
+                            ),
+
+                            const SizedBox(height: 16),
+                            const Divider(height: 1),
+                            const SizedBox(height: 14),
+
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _AttendancePreviewTile(
+                                    label: 'Masuk',
+                                    tag: 'IN',
+                                    time: attendance?['check_in_time']?.toString() ?? '--:--',
+                                    distance: attendance?['check_in_distance'] != null ? '${attendance!['check_in_distance']} m' : null,
+                                    photoUrl: attendance?['check_in_photo_url']?.toString(),
+                                    done: hasIn,
+                                    accent: AppColors.emerald,
+                                    onTap: hasIn
+                                        ? () => _showPhotoPreview(
+                                              title: 'Preview Absen Masuk',
+                                              time: attendance?['check_in_time']?.toString() ?? '-',
+                                              distance: attendance?['check_in_distance'] != null ? '${attendance!['check_in_distance']} m dari kantor' : 'Tercatat di sistem',
+                                              photoUrl: attendance?['check_in_photo_url']?.toString(),
+                                            )
+                                        : triggerCheckAction,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _AttendancePreviewTile(
+                                    label: 'Pulang',
+                                    tag: 'OUT',
+                                    time: attendance?['check_out_time']?.toString() ?? '--:--',
+                                    distance: attendance?['check_out_distance'] != null ? '${attendance!['check_out_distance']} m' : null,
+                                    photoUrl: attendance?['check_out_photo_url']?.toString(),
+                                    done: hasOut,
+                                    accent: AppColors.primary,
+                                    onTap: hasOut
+                                        ? () => _showPhotoPreview(
+                                              title: 'Preview Absen Pulang',
+                                              time: attendance?['check_out_time']?.toString() ?? '-',
+                                              distance: attendance?['check_out_distance'] != null ? '${attendance!['check_out_distance']} m dari kantor' : 'Tercatat di sistem',
+                                              photoUrl: attendance?['check_out_photo_url']?.toString(),
+                                            )
+                                        : (hasIn ? triggerCheckAction : null),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      AppPrimaryPillButton(
+                        height: 52,
+                        label: _submitting
+                            ? 'Mengirim presensi...'
+                            : (isDone ? 'Presensi Hari Ini Selesai' : (hasIn ? 'Absen Pulang Sekarang' : 'Absen Masuk Sekarang')),
+                        icon: isDone ? Icons.check_rounded : Icons.camera_alt_rounded,
+                        loading: _submitting,
+                        disabled: isDone,
+                        onTap: triggerCheckAction,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // ================================================================
+            // 4. CONDITIONAL UNPAID BILLING ALERT BANNER
+            // ================================================================
+            if (_unpaidCount > 0) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: FadeSlideIn(
+                  delayMs: 60,
+                  child: BouncyTap(
+                    onTap: () => widget.onSelectTab(1),
+                    scaleDown: 0.98,
+                    child: Container(
+                      padding: const EdgeInsets.all(15),
+                      decoration: BoxDecoration(
+                        color: AppColors.roseSoft,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: AppColors.rose.withValues(alpha: 0.25)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(color: AppColors.rose, borderRadius: BorderRadius.circular(13)),
+                            child: const Icon(Icons.receipt_long_rounded, color: Colors.white, size: 21),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Tagihan Belum Lunas',
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppColors.rose),
+                                ),
+                                Text(
+                                  'Anda memiliki $_unpaidCount tagihan yang belum dikonfirmasi.',
+                                  style: const TextStyle(fontSize: 11.5, color: AppColors.charcoal),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                            decoration: BoxDecoration(color: AppColors.rose, borderRadius: BorderRadius.circular(999)),
+                            child: const Text('Lihat', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            // ================================================================
+            // 5. DAILY JOURNAL + TESTIMONIAL CARDS WITH MINI HUMAN CHARACTERS
+            // ================================================================
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FadeSlideIn(
+                delayMs: 100,
+                child: Column(
+                  children: [
+                    BouncyTap(
+                      onTap: () => _pushScreen(const JournalScreen()),
+                      scaleDown: 0.98,
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: AppColors.hairline),
+                          boxShadow: AppShadows.softCard,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 54,
+                              height: 54,
+                              padding: const EdgeInsets.all(5),
+                              decoration: BoxDecoration(
+                                color: _hasTodayJournal ? AppColors.limeSoft : AppColors.surfaceSoft,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: const CharacterIllustration(
+                                assetPath: 'assets/characters/journal_notes.svg',
+                                onBlueSurface: false,
+                                fallbackIcon: Icons.edit_note_rounded,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      if (_hasTodayJournal) ...[
+                                        const Icon(Icons.check_circle_rounded, size: 15, color: AppColors.emerald),
+                                        const SizedBox(width: 4),
+                                      ],
+                                      Flexible(
+                                        child: Text(
+                                          _hasTodayJournal ? 'Jurnal Hari Ini Tercatat' : 'Tulis Jurnal PKL Hari Ini',
+                                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$_journalsCount catatan logbook tersimpan',
+                                    style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: const BoxDecoration(color: AppColors.charcoal, shape: BoxShape.circle),
+                              child: const Icon(Icons.arrow_forward_rounded, color: AppColors.lime, size: 18),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    BouncyTap(
+                      onTap: () => _pushScreen(const TestimonialScreen()),
+                      scaleDown: 0.98,
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: AppColors.hairline),
+                          boxShadow: AppShadows.softCard,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 54,
+                              height: 54,
+                              padding: const EdgeInsets.all(5),
+                              decoration: BoxDecoration(
+                                color: AppColors.amberSoft,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: const CharacterIllustration(
+                                assetPath: 'assets/characters/testimonial.svg',
+                                onBlueSurface: false,
+                                fallbackIcon: Icons.star_rounded,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Bagikan Pengalaman Anda!',
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'Kesan PKL sangat berharga bagi adik kelas',
+                                    style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
+                              child: const Text('Testimoni', style: TextStyle(color: AppColors.lime, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BlueHeaderIcon extends StatelessWidget {
+  const _BlueHeaderIcon({required this.onTap, required this.child});
+  final VoidCallback? onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return BouncyTap(
+      onTap: onTap,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: const BoxDecoration(color: AppColors.primaryTile, shape: BoxShape.circle),
+        alignment: Alignment.center,
+        child: child,
+      ),
+    );
+  }
+}
+
+class _QuickPill extends StatelessWidget {
+  const _QuickPill({required this.label, required this.icon, required this.onTap});
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return BouncyTap(
+      onTap: onTap,
+      scaleDown: 0.94,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: AppColors.hairline),
+          boxShadow: AppShadows.subtlePill,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: AppColors.primary),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.charcoal)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ScoreDigitBox extends StatelessWidget {
+  const _ScoreDigitBox({required this.digits, this.muted = false});
+  final String digits;
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: muted ? AppColors.canvas : AppColors.lime,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: muted ? AppColors.hairline : AppColors.limeDeep),
+      ),
+      alignment: Alignment.center,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          digits,
+          style: const TextStyle(
+            fontSize: 30,
+            height: 1.05,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.0,
+            color: AppColors.charcoal,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AttendancePreviewTile extends StatelessWidget {
+  const _AttendancePreviewTile({
+    required this.label,
+    required this.tag,
+    required this.time,
+    this.distance,
+    this.photoUrl,
+    required this.done,
+    required this.accent,
+    this.onTap,
+  });
+
+  final String label;
+  final String tag;
+  final String time;
+  final String? distance;
+  final String? photoUrl;
+  final bool done;
+  final Color accent;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPhoto = photoUrl != null && photoUrl!.isNotEmpty;
+    return BouncyTap(
+      onTap: onTap,
+      scaleDown: 0.96,
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.canvas,
+          borderRadius: BorderRadius.circular(15),
+          border: Border.all(color: done ? accent.withValues(alpha: 0.35) : AppColors.hairline),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                width: 38,
+                height: 38,
+                color: done ? accent.withValues(alpha: 0.14) : Colors.white,
+                alignment: Alignment.center,
+                child: hasPhoto
+                    ? Image.network(
+                        photoUrl!,
+                        width: 38,
+                        height: 38,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Icon(Icons.verified_rounded, color: accent, size: 20),
+                      )
+                    : Icon(
+                        done ? Icons.verified_rounded : Icons.camera_alt_outlined,
+                        color: done ? accent : AppColors.textMuted,
+                        size: 18,
+                      ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textMuted),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: done ? accent : AppColors.surfaceSecondary,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          tag,
+                          style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, color: done ? Colors.white : AppColors.textMuted),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    time,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.charcoal,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  Text(
+                    done ? (distance ?? 'Lihat foto') : 'Belum absen',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: done ? accent : AppColors.textMuted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

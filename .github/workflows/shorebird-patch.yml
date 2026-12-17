@@ -1,0 +1,213 @@
+name: Shorebird OTA Patch (Android)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'lib/**'
+      - 'assets/**'
+      - 'shorebird.yaml'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Versi release target di Shorebird (auto = baca dari pubspec.yaml, contoh: 1.0.0+1)'
+        required: true
+        default: 'auto'
+        type: string
+      allow_asset_diffs:
+        description: 'Izinkan patch walau ada perubahan file di assets/'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: shorebird-patch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  patch-android:
+    name: Push OTA Patch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: 1. Checkout repository
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+
+      - name: 2. Check Shorebird readiness & scope
+        id: check
+        shell: bash
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before || '' }}
+          CURRENT_SHA: ${{ github.sha }}
+          INPUT_RELEASE_VER: ${{ github.event.inputs.release_version || 'auto' }}
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+
+          ci_parse_version
+          ci_check_shorebird_state
+
+          if [[ "$INPUT_RELEASE_VER" == "auto" || -z "$INPUT_RELEASE_VER" ]]; then
+            TARGET_VERSION="$FULL_VERSION"
+          else
+            TARGET_VERSION="$INPUT_RELEASE_VER"
+          fi
+          echo "target_version=${TARGET_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
+
+          if [[ "$SHOREBIRD_READY" != "true" ]]; then
+            if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+              if [[ -z "${SHOREBIRD_TOKEN:-}" ]]; then
+                ci_fail "ERR-SB-01" "GitHub Secrets > SHOREBIRD_TOKEN" \
+                  "SHOREBIRD_TOKEN belum diisi" \
+                  "Jalankan 'shorebird login:ci' lalu simpan hasilnya ke Settings > Secrets and variables > Actions > SHOREBIRD_TOKEN."
+              fi
+              ci_fail "ERR-SB-02" "shorebird.yaml / pubspec.yaml" \
+                "Konfigurasi Shorebird belum lengkap" \
+                "${SHOREBIRD_REASON}"
+            fi
+
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## ⏭️ Shorebird OTA Patch Dilewati (Belum Dikonfigurasi)"
+              echo ""
+              echo "- **Alasan:** ${SHOREBIRD_REASON}"
+              echo "- Workflow ini sengaja **tidak dibuat error merah** agar build APK prototype tetap lancar."
+              echo "- Ikuti panduan di \`.github/SETUP_RELEASE.md\` untuk mengaktifkan auto-update OTA tanpa halaman keamanan Android."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Saat push biasa, jika pubspec.yaml atau android/ ikut berubah, lewati patch
+          # karena android-release.yml sedang membangun APK penuh baru.
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              echo "First commit detected; base APK release will be created by android-release.yml."
+              exit 0
+            fi
+            CHANGED="$(git diff --name-only "$BEFORE_SHA" "$CURRENT_SHA" 2>/dev/null || true)"
+            if printf '%s\n' "$CHANGED" | grep -qE '^(pubspec\.yaml|pubspec\.lock|android/|shorebird\.yaml|\.github/workflows/android-release\.yml)'; then
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              {
+                echo "## ⏭️ Shorebird OTA Patch Dilewati (Perubahan Native / Versi)"
+                echo ""
+                echo "Commit mengubah \`pubspec.yaml\` / \`android/\`, jadi **Build & Release Android APK** akan membuat APK dasar baru."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
+      - name: 3. Set up Java 17
+        id: java
+        if: steps.check.outputs.should_run == 'true'
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 4. Set up Shorebird CLI
+        id: setup_shorebird
+        if: steps.check.outputs.should_run == 'true'
+        uses: shorebirdtech/setup-shorebird@v1
+        with:
+          cache: true
+
+      - name: 5. Run Shorebird Patch (Android)
+        id: patch
+        if: steps.check.outputs.should_run == 'true'
+        shell: bash
+        env:
+          SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
+          TARGET_VERSION: ${{ steps.check.outputs.target_version }}
+          VERSION_NAME: ${{ steps.check.outputs.version_name }}
+          BUILD_NUMBER: ${{ steps.check.outputs.build_number }}
+          VAR_API_URL: ${{ vars.API_BASE_URL || '' }}
+          ALLOW_ASSETS: ${{ github.event.inputs.allow_asset_diffs || 'false' }}
+        run: |
+          set -euo pipefail
+          source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
+
+          VERSION_JSON_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json"
+          ARGS=(
+            "patch"
+            "android"
+            "--release-version=${TARGET_VERSION}"
+            "--no-confirm"
+          )
+          if [[ "$ALLOW_ASSETS" == "true" ]]; then
+            ARGS+=("--allow-asset-diffs")
+          fi
+          ARGS+=(
+            "--"
+            "--dart-define=UPDATE_VERSION_URL=${VERSION_JSON_URL}"
+            "--dart-define=APP_VERSION=${VERSION_NAME}"
+            "--dart-define=APP_BUILD=${BUILD_NUMBER}"
+          )
+          if [[ -n "$VAR_API_URL" ]]; then
+            ARGS+=("--dart-define=API_BASE_URL=${VAR_API_URL}")
+          fi
+
+          echo "Running: shorebird ${ARGS[*]}"
+          if ! shorebird "${ARGS[@]}" 2>&1 | tee /tmp/patch.log; then
+            if grep -qiE 'unauthorized|401|invalid.*token' /tmp/patch.log; then
+              ci_fail "ERR-SB-03" "Secret SHOREBIRD_TOKEN" \
+                "Token Shorebird tidak valid atau kadaluarsa" \
+                "Jalankan 'shorebird login:ci' di PC lalu perbarui secret SHOREBIRD_TOKEN." \
+                "/tmp/patch.log"
+            elif grep -qiE 'no release|not found.*release|does not exist' /tmp/patch.log; then
+              ci_fail "ERR-SB-04" "Shorebird Release (${TARGET_VERSION})" \
+                "Release dasar versi ${TARGET_VERSION} belum ada di Shorebird" \
+                "Jalankan dulu workflow 'Build & Release Android APK' (mode shorebird) untuk versi ${TARGET_VERSION}." \
+                "/tmp/patch.log"
+            elif grep -qiE 'native changes|native diff|allow-native-diffs' /tmp/patch.log; then
+              ci_fail "ERR-SB-05" "android/ / pubspec.yaml (native diff)" \
+                "Ada perubahan kode native Android atau plugin" \
+                "Shorebird OTA hanya bisa untuk perubahan kode Dart. Naikkan version di pubspec.yaml lalu jalankan 'Build & Release Android APK' untuk membuat APK baru." \
+                "/tmp/patch.log"
+            elif grep -qiE 'asset changes|asset diff|allow-asset-diffs' /tmp/patch.log; then
+              ci_fail "ERR-SB-06" "assets/ (asset diff)" \
+                "Ada perubahan file gambar/SVG di assets/" \
+                "Jalankan ulang workflow ini via Run workflow dengan mencentang 'allow_asset_diffs', atau buat APK release baru jika menambah asset baru." \
+                "/tmp/patch.log"
+            else
+              ci_fail "ERR-SB-07" "shorebird patch android" \
+                "Gagal mengirim patch OTA Shorebird" \
+                "Periksa ringkasan log error di bawah." \
+                "/tmp/patch.log"
+            fi
+          fi
+
+      - name: 6. Write patch summary
+        if: success() && steps.check.outputs.should_run == 'true'
+        shell: bash
+        env:
+          TARGET_VERSION: ${{ steps.check.outputs.target_version }}
+        run: |
+          {
+            echo "## ✅ Shorebird OTA Patch Terkirim"
+            echo ""
+            echo "- **Target Release APK:** \`${TARGET_VERSION}\`"
+            echo "- **Efek di HP siswa:** Tutup lalu buka ulang aplikasi Griyasoft PKL → update otomatis terpasang di background **tanpa download APK ulang & tanpa halaman izin keamanan**."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Catch-all failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          if [[ ! -f /tmp/ci_reported_error ]]; then
+            echo "## ❌ Patch Gagal — \`ERR-CI-99\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "Cek step yang gagal: Checkout=\`${{ steps.checkout.outcome }}\`, Check=\`${{ steps.check.outcome }}\`, Java=\`${{ steps.java.outcome }}\`, SetupShorebird=\`${{ steps.setup_shorebird.outcome }}\`, Patch=\`${{ steps.patch.outcome }}\`." >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=[ERR-CI-99] Shorebird patch step gagal::Cek tab Summary untuk melihat step yang gagal."
+          fi

@@ -1,0 +1,5 @@
+# Contoh file shorebird.yaml (JANGAN dipakai langsung sebelum 'shorebird init').
+# Jalankan `shorebird init` di folder root proyek ini — perintah tersebut akan
+# membuat file `shorebird.yaml` asli beserta `app_id` unik dan mendaftarkannya
+# di bagian `assets:` pada `pubspec.yaml`.
+app_id: YOUR_SHOREBIRD_APP_ID
