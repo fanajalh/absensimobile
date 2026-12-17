@@ -42,7 +42,7 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.50.3'
-  JAVA_VERSION: '17'
+  JAVA_VERSION: '21'
   GRADLE_OPTS: '-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=768m'
 
 jobs:
@@ -137,7 +137,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: 3. Set up Java 17
+      - name: 3. Set up Java ${{ env.JAVA_VERSION }}
         id: java
         if: steps.meta.outputs.skip_build != 'true'
         uses: actions/setup-java@v6
@@ -320,7 +320,21 @@ jobs:
           else
             echo "Building universal release APK via Flutter..."
             if ! flutter build apk --release "${DART_DEFINES[@]}" 2>&1 | tee /tmp/build.log; then
-              if grep -qiE 'key\.properties|ERR-GRADLE|signing' /tmp/build.log; then
+              if [[ -f build/app/outputs/mapping/release/missing_rules.txt ]]; then
+                echo ""
+                echo "--- R8 missing_rules.txt ---"
+                cat build/app/outputs/mapping/release/missing_rules.txt
+                echo "--- end missing_rules.txt ---"
+                {
+                  echo ""
+                  echo "=== R8 missing_rules.txt ==="
+                  cat build/app/outputs/mapping/release/missing_rules.txt
+                } >> /tmp/build.log
+              fi
+              echo ""
+              echo "--- Ringkasan task Gradle yang gagal ---"
+              grep -nE 'Execution failed for task|^\* What went wrong:|ERROR: Missing classes detected|NoSuchMethodError|UnsupportedClassVersionError' /tmp/build.log | tail -n 15 || true
+              if grep -qiE 'key\.properties|ERR-GRADLE|SigningConfig|Failed to read key|validateSigningRelease' /tmp/build.log; then
                 ci_fail "ERR-SIGN-04" "android/app/build.gradle.kts (signingConfigs)" \
                   "Konfigurasi signing Gradle gagal" \
                   "Periksa android/app/build.gradle.kts dan 4 secret Android Keystore." \
@@ -330,10 +344,15 @@ jobs:
                   "Gradle kehabisan memori saat compile/R8" \
                   "Naikkan -Xmx di android/gradle.properties atau GRADLE_OPTS di workflow." \
                   "/tmp/build.log"
-              elif grep -qiE 'Missing classes detected|R8' /tmp/build.log; then
+              elif grep -qE 'Missing classes detected|Execution failed for task.*minify.*WithR8|com\.android\.tools\.r8\.(CompilationFailedException|AbortException)' /tmp/build.log; then
                 ci_fail "ERR-BUILD-04" "android/app/proguard-rules.pro (R8 minify)" \
                   "R8 gagal memproses class saat minify" \
-                  "Tambahkan rule -dontwarn / -keep class yang hilang ke android/app/proguard-rules.pro." \
+                  "Salin baris -dontwarn dari bagian 'R8 missing_rules.txt' di atas ke android/app/proguard-rules.pro." \
+                  "/tmp/build.log"
+              elif grep -qE 'AndroidLintWorkAction|Execution failed for task.*lint|NoSuchMethodError|UnsupportedClassVersionError' /tmp/build.log; then
+                ci_fail "ERR-BUILD-05" ".github/workflows/android-release.yml (JDK / AGP / Android Lint)" \
+                  "Android Lint atau ketidakcocokan versi JDK/AGP gagal" \
+                  "Pastikan JAVA_VERSION di workflow cocok dengan versi AGP (AGP 9.3+ membutuhkan JDK 21) dan cek ringkasan task Gradle di atas." \
                   "/tmp/build.log"
               else
                 ci_fail "ERR-BUILD-01" "flutter build apk --release" \

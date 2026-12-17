@@ -111,7 +111,8 @@ Contoh Blade Laravel (`https://github.com/fanajalh/absensiBE`):
 | `ERR-BUILD-01` | `flutter build apk` | Error compile Dart / Kotlin / Gradle (lihat ringkasan log). |
 | `ERR-BUILD-02` | `shorebird release` | Error build APK via Shorebird. |
 | `ERR-BUILD-03` | `gradle.properties` | Gradle kehabisan memori (OOM). |
-| `ERR-BUILD-04` | `proguard-rules.pro` | Class hilang saat minify R8. |
+| `ERR-BUILD-04` | `proguard-rules.pro` | Class hilang saat minify R8 (isi `missing_rules.txt` otomatis dicetak). |
+| `ERR-BUILD-05` | Workflow JDK / AGP / Lint | Android Lint crash atau versi JDK tidak cocok dengan AGP (AGP 9.3+ butuh JDK 21). |
 | `ERR-OUT-01` | `app-release.apk` | File APK hasil build tidak ditemukan. |
 | `ERR-REL-01` | GitHub Releases | Gagal membuat/edit release (aktifkan *Read and write permissions*). |
 | `ERR-REL-02` | GitHub Releases | Gagal upload file APK/JSON ke release. |

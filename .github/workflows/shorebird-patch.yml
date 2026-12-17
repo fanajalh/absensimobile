@@ -109,13 +109,13 @@ jobs:
 
           echo "should_run=true" >> "$GITHUB_OUTPUT"
 
-      - name: 3. Set up Java 17
+      - name: 3. Set up Java 21
         id: java
         if: steps.check.outputs.should_run == 'true'
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: 4. Set up Shorebird CLI
         id: setup_shorebird

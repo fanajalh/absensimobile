@@ -38,7 +38,7 @@ ci_fail() {
       echo ""
       if [[ -n "$log_file" && -f "$log_file" ]]; then
         local highlights
-        highlights="$(ci_strip_ansi < "$log_file" | grep -iE '(error:|failure:|exception|what went wrong|\[err-|could not resolve|execution failed|duplicate class|missingplugin|unauthorized|401|403|404)' | tail -n 20 || true)"
+        highlights="$(ci_strip_ansi < "$log_file" | grep -iE '(error:|failure:|exception|what went wrong|\[err-|could not resolve|execution failed|duplicate class|missingplugin|missing classes|androidlint|nosuchmethoderror|unsupportedclassversionerror|^-dontwarn|unauthorized|401|403|404)' | tail -n 30 || true)"
         if [[ -n "$highlights" ]]; then
           echo "### Ringkasan Baris Error"
           echo '```text'
