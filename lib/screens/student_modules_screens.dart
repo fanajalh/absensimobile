@@ -2363,7 +2363,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.person_outline_rounded,
                             title: 'Profil Saya',
-                            subtitle: 'Biodata, masa PKL, laptop & pembimbing',
                             showChevron: true,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => ProfileScreen(pendingProfile: profileFallback)),
@@ -2372,7 +2371,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.face_retouching_natural_rounded,
                             title: 'Ganti Avatar / Foto Profil',
-                            subtitle: 'Pilih karakter cowok/cewek atau foto kamera',
                             showChevron: true,
                             onTap: () => showAvatarPickerSheet(context, gender: genderRaw),
                           ),
@@ -2380,7 +2378,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             IosGroupedActionRow(
                               leadingIcon: Icons.verified_user_outlined,
                               title: 'Cek Status Approval',
-                              subtitle: widget.checkingApproval ? 'Memeriksa persetujuan Admin...' : 'Periksa apakah akun sudah disetujui Admin',
                               trailingWidget: widget.checkingApproval
                                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                                   : null,
@@ -2390,12 +2387,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.system_update_rounded,
                             title: 'Cek Update Aplikasi',
-                            subtitle: _checkingUpdate
-                                ? 'Memeriksa rilis terbaru...'
-                                : (_appVersionLabel.isEmpty ? 'Periksa versi APK terbaru' : 'Terpasang $_appVersionLabel'),
                             trailingWidget: _checkingUpdate
                                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                                : null,
+                                : (_appVersionLabel.isEmpty
+                                    ? null
+                                    : Text(
+                                        _appVersionLabel,
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+                                      )),
                             showChevron: !_checkingUpdate,
                             onTap: _checkingUpdate
                                 ? null
@@ -2411,7 +2410,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.auto_awesome_rounded,
                             title: 'Panduan Aplikasi',
-                            subtitle: 'Lihat ulang pengenalan fitur Griyasoft PKL',
                             showChevron: true,
                             onTap: () => Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => const OnboardingScreen(hasSession: true)),
@@ -2430,7 +2428,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.bar_chart_rounded,
                             title: 'Riwayat Presensi',
-                            subtitle: 'Rekap bulanan hadir, telat & izin',
                             trailingWidget: widget.isPending ? _lockedChip() : null,
                             showChevron: !widget.isPending,
                             onTap: widget.isPending
@@ -2440,7 +2437,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.menu_book_rounded,
                             title: 'Jurnal & Logbook Harian',
-                            subtitle: 'Isi dan pantau catatan PKL',
                             trailingWidget: widget.isPending ? _lockedChip() : null,
                             showChevron: !widget.isPending,
                             onTap: widget.isPending
@@ -2450,7 +2446,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.event_note_rounded,
                             title: 'Izin & Sakit',
-                            subtitle: 'Ajukan izin resmi atau sakit',
                             trailingWidget: widget.isPending ? _lockedChip() : null,
                             showChevron: !widget.isPending,
                             onTap: widget.isPending
@@ -2470,7 +2465,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.folder_open_rounded,
                             title: 'Proyek PKL',
-                            subtitle: 'Upload & pantau proyek tim',
                             trailingWidget: widget.isPending ? _lockedChip() : null,
                             showChevron: !widget.isPending,
                             onTap: widget.isPending
@@ -2480,7 +2474,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.payments_outlined,
                             title: 'Keuangan & Tagihan',
-                            subtitle: 'Status pembayaran kos & bukti bayar',
                             trailingWidget: widget.isPending ? _lockedChip() : null,
                             showChevron: !widget.isPending,
                             onTap: widget.isPending
@@ -2490,7 +2483,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           IosGroupedActionRow(
                             leadingIcon: Icons.star_outline_rounded,
                             title: 'Kirim Testimoni',
-                            subtitle: 'Bagikan pengalaman selama PKL',
                             trailingWidget: widget.isPending ? _lockedChip() : null,
                             showChevron: !widget.isPending,
                             onTap: widget.isPending
