@@ -30,8 +30,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _confirmPassCtrl = TextEditingController();
   final _passFocus = FocusNode();
   final _confirmPassFocus = FocusNode();
-  bool _obscurePass = true;
-  bool _obscureConfirm = true;
 
   // Step 2: Identitas & Alamat
   final _nameCtrl = TextEditingController();
@@ -50,9 +48,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   bool _manualMajor = false;
   final _schoolNameCtrl = TextEditingController();
   final _majorNameCtrl = TextEditingController();
-  final _nisCtrl = TextEditingController();
   final _majorNameFocus = FocusNode();
-  final _nisFocus = FocusNode();
 
   // Step 4: Rencana PKL
   DateTime _startDate = DateTime.now();
@@ -107,9 +103,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _addressFocus.dispose();
     _schoolNameCtrl.dispose();
     _majorNameCtrl.dispose();
-    _nisCtrl.dispose();
     _majorNameFocus.dispose();
-    _nisFocus.dispose();
     super.dispose();
   }
 
@@ -172,9 +166,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   DateTime get _estimatedEndDate => DateTime(_startDate.year, _startDate.month + _durationMonths, _startDate.day);
 
   void _showError(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), backgroundColor: AppColors.rose),
-    );
+    AppTopToast.error(context, msg);
   }
 
   bool _validateCurrentStep() {
@@ -254,7 +246,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
         if (_manualSchool) 'school_name': _schoolNameCtrl.text.trim(),
         if (!_manualMajor && _majorId != null) 'major_id': _majorId,
         if (_manualMajor) 'major_name': _majorNameCtrl.text.trim(),
-        if (_nisCtrl.text.trim().isNotEmpty) 'nis': _nisCtrl.text.trim(),
         'start_date': _fmtDate(_startDate),
         'duration_months': _durationMonths,
         'has_laptop': _hasLaptop,
@@ -532,7 +523,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: AppColors.hairline),
         boxShadow: AppShadows.softCard,
       ),
       child: child,
@@ -542,87 +532,95 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Widget _buildStepBody() {
     switch (_step) {
       case 0:
+        final emailText = _emailCtrl.text.trim();
+        final emailOk = emailText.contains('@') && emailText.contains('.') && emailText.length >= 6;
         final passLenOk = _passCtrl.text.length >= 6;
         final passMatch = _passCtrl.text.isNotEmpty && _passCtrl.text == _confirmPassCtrl.text;
+        final confirmMismatch = _confirmPassCtrl.text.isNotEmpty && !passMatch;
         return _formCard(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const _FieldLabel('ALAMAT EMAIL *'),
-              TextField(
-                controller: _emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                textInputAction: TextInputAction.next,
-                onSubmitted: (_) => _passFocus.requestFocus(),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.mail_outline_rounded, size: 19),
+          AutofillGroup(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppTextField(
+                  controller: _emailCtrl,
+                  label: 'ALAMAT EMAIL',
+                  requiredMark: true,
+                  prefixIcon: Icons.mail_outline_rounded,
                   hintText: 'nama@gmail.com',
+                  keyboardType: TextInputType.emailAddress,
+                  autofillHints: const [AutofillHints.email],
+                  textInputAction: TextInputAction.next,
+                  isValid: emailOk,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _passFocus.requestFocus(),
                 ),
-              ),
-              const SizedBox(height: 16),
-              const _FieldLabel('KATA SANDI / PASSWORD *'),
-              TextField(
-                controller: _passCtrl,
-                focusNode: _passFocus,
-                obscureText: _obscurePass,
-                textInputAction: TextInputAction.next,
-                onSubmitted: (_) => _confirmPassFocus.requestFocus(),
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.key_rounded, size: 19),
+                const SizedBox(height: 16),
+                AppTextField(
+                  controller: _passCtrl,
+                  focusNode: _passFocus,
+                  label: 'KATA SANDI / PASSWORD',
+                  requiredMark: true,
+                  prefixIcon: Icons.key_rounded,
                   hintText: 'Minimal 6 karakter',
-                  suffixIcon: IconButton(
-                    icon: Icon(_obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 19),
-                    onPressed: () => setState(() => _obscurePass = !_obscurePass),
-                  ),
+                  isPassword: true,
+                  isValid: passLenOk,
+                  autofillHints: const [AutofillHints.newPassword],
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _confirmPassFocus.requestFocus(),
                 ),
-              ),
-              const SizedBox(height: 16),
-              const _FieldLabel('KONFIRMASI KATA SANDI *'),
-              TextField(
-                controller: _confirmPassCtrl,
-                focusNode: _confirmPassFocus,
-                obscureText: _obscureConfirm,
-                textInputAction: TextInputAction.next,
-                onSubmitted: (_) => _nextStep(),
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.lock_outline_rounded, size: 19),
+                const SizedBox(height: 16),
+                AppTextField(
+                  controller: _confirmPassCtrl,
+                  focusNode: _confirmPassFocus,
+                  label: 'KONFIRMASI KATA SANDI',
+                  requiredMark: true,
+                  prefixIcon: Icons.lock_outline_rounded,
                   hintText: 'Ulangi kata sandi',
-                  suffixIcon: IconButton(
-                    icon: Icon(_obscureConfirm ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 19),
-                    onPressed: () => setState(() => _obscureConfirm = !_obscureConfirm),
-                  ),
+                  isPassword: true,
+                  isValid: passMatch,
+                  errorText: confirmMismatch ? 'Konfirmasi kata sandi belum sama' : null,
+                  autofillHints: const [AutofillHints.newPassword],
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _nextStep(),
                 ),
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _CheckPill(label: 'Min. 6 karakter', ok: passLenOk),
-                  _CheckPill(label: 'Sandi cocok', ok: passMatch),
-                ],
-              ),
-            ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(child: _CheckPill(label: 'Email valid', ok: emailOk)),
+                    const SizedBox(width: 6),
+                    Expanded(child: _CheckPill(label: 'Min. 6 karakter', ok: passLenOk)),
+                    const SizedBox(width: 6),
+                    Expanded(child: _CheckPill(label: 'Sandi cocok', ok: passMatch)),
+                  ],
+                ),
+              ],
+            ),
           ),
         );
 
       case 1:
+        final nameOk = _nameCtrl.text.trim().length >= 3;
+        final phoneOk = _phoneCtrl.text.trim().length >= 9;
+        final addressOk = _addressCtrl.text.trim().length >= 6;
         return _formCard(
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const _FieldLabel('NAMA LENGKAP *'),
-              TextField(
+              AppTextField(
                 controller: _nameCtrl,
+                label: 'NAMA LENGKAP',
+                requiredMark: true,
+                prefixIcon: Icons.person_outline_rounded,
+                hintText: 'Masukkan nama lengkap sesuai identitas',
                 textCapitalization: TextCapitalization.words,
+                autofillHints: const [AutofillHints.name],
                 textInputAction: TextInputAction.next,
+                isValid: nameOk,
+                onChanged: (_) => setState(() {}),
                 onSubmitted: (_) => _phoneFocus.requestFocus(),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.person_outline_rounded, size: 19),
-                  hintText: 'Masukkan nama lengkap sesuai identitas',
-                ),
               ),
               const SizedBox(height: 16),
               const _FieldLabel('JENIS KELAMIN *'),
@@ -633,7 +631,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       label: 'Laki-laki',
                       icon: Icons.male_rounded,
                       selected: _gender == 'LAKI-LAKI',
-                      onTap: () => setState(() => _gender = 'LAKI-LAKI'),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _gender = 'LAKI-LAKI');
+                      },
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -642,37 +643,45 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       label: 'Perempuan',
                       icon: Icons.female_rounded,
                       selected: _gender == 'PEREMPUAN',
-                      onTap: () => setState(() => _gender = 'PEREMPUAN'),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _gender = 'PEREMPUAN');
+                      },
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              const _FieldLabel('NO. TELEPON / WHATSAPP *'),
-              TextField(
+              AppTextField(
                 controller: _phoneCtrl,
                 focusNode: _phoneFocus,
+                label: 'NO. TELEPON / WHATSAPP',
+                requiredMark: true,
+                prefixIcon: Icons.phone_outlined,
+                hintText: '08xxxxxxxxxx',
                 keyboardType: TextInputType.phone,
+                autofillHints: const [AutofillHints.telephoneNumber],
                 textInputAction: TextInputAction.next,
+                isValid: phoneOk,
+                onChanged: (_) => setState(() {}),
                 onSubmitted: (_) => _addressFocus.requestFocus(),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.phone_outlined, size: 19),
-                  hintText: '08xxxxxxxxxx',
-                ),
               ),
               const SizedBox(height: 16),
-              const _FieldLabel('ALAMAT LENGKAP *'),
-              TextField(
+              AppTextField(
                 controller: _addressCtrl,
                 focusNode: _addressFocus,
-                keyboardType: TextInputType.text,
+                label: 'ALAMAT LENGKAP',
+                requiredMark: true,
+                prefixIcon: Icons.location_on_outlined,
+                hintText: 'Masukkan alamat tempat tinggal Anda...',
+                keyboardType: TextInputType.streetAddress,
+                autofillHints: const [AutofillHints.fullStreetAddress],
                 textInputAction: TextInputAction.next,
-                onSubmitted: (_) => _nextStep(),
-                maxLines: 3,
                 minLines: 2,
-                decoration: const InputDecoration(
-                  hintText: 'Masukkan alamat tempat tinggal Anda...',
-                ),
+                maxLines: 3,
+                isValid: addressOk,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _nextStep(),
               ),
             ],
           ),
@@ -685,56 +694,69 @@ class _RegisterScreenState extends State<RegisterScreen> {
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Expanded(child: _FieldLabel('ASAL SEKOLAH *')),
-                        const SizedBox(width: 8),
-                        if (_schools.isNotEmpty)
-                          GestureDetector(
-                            onTap: () => setState(() => _manualSchool = !_manualSchool),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                              decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 7),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          const Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(left: 2),
                               child: Text(
-                                _manualSchool ? 'Pilih dari daftar' : 'Ketik manual',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.primary),
-                              ),
-                            ),
-                          )
-                        else
-                          GestureDetector(
-                            onTap: _fetchOptions,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                              decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.refresh_rounded, size: 12, color: AppColors.primary),
-                                  SizedBox(width: 4),
-                                  Text('Muat daftar', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                                ],
+                                'ASAL SEKOLAH *',
+                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.35),
                               ),
                             ),
                           ),
-                      ],
+                          const SizedBox(width: 8),
+                          if (_schools.isNotEmpty)
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _manualSchool = !_manualSchool);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
+                                child: Text(
+                                  _manualSchool ? 'Pilih dari daftar' : 'Ketik manual',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary),
+                                ),
+                              ),
+                            )
+                          else
+                            GestureDetector(
+                              onTap: _fetchOptions,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.refresh_rounded, size: 12, color: AppColors.primary),
+                                    SizedBox(width: 4),
+                                    Text('Muat daftar', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     if (_manualSchool || _schools.isEmpty)
-                      TextField(
+                      AppTextField(
                         controller: _schoolNameCtrl,
+                        prefixIcon: Icons.school_outlined,
+                        hintText: 'Contoh: SMKN 1 Pejawaran',
+                        textCapitalization: TextCapitalization.words,
                         textInputAction: TextInputAction.next,
+                        isValid: _schoolNameCtrl.text.trim().length >= 3,
+                        onChanged: (_) => setState(() {}),
                         onSubmitted: (_) {
                           if (_manualMajor || _majors.isEmpty) {
                             _majorNameFocus.requestFocus();
-                          } else {
-                            _nisFocus.requestFocus();
                           }
                         },
-                        decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.school_outlined, size: 19),
-                          hintText: 'Contoh: SMKN 1 Pejawaran',
-                        ),
                       )
                     else
                       AppSelectField<int>(
@@ -754,36 +776,51 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         onChanged: (v) => setState(() => _schoolId = v),
                       ),
                     const SizedBox(height: 18),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Expanded(child: _FieldLabel('PROGRAM KEAHLIAN / JURUSAN *')),
-                        if (_majors.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          GestureDetector(
-                            onTap: () => setState(() => _manualMajor = !_manualMajor),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                              decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 7),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          const Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.only(left: 2),
                               child: Text(
-                                _manualMajor ? 'Pilih dari daftar' : 'Ketik manual',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.primary),
+                                'PROGRAM KEAHLIAN / JURUSAN *',
+                                style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.35),
                               ),
                             ),
                           ),
+                          if (_majors.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            GestureDetector(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _manualMajor = !_manualMajor);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
+                                child: Text(
+                                  _manualMajor ? 'Pilih dari daftar' : 'Ketik manual',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                     if (_manualMajor || _majors.isEmpty)
-                      TextField(
+                      AppTextField(
                         controller: _majorNameCtrl,
                         focusNode: _majorNameFocus,
+                        prefixIcon: Icons.laptop_mac_rounded,
+                        hintText: 'Contoh: PPLG / RPL / TJKT',
+                        textCapitalization: TextCapitalization.characters,
                         textInputAction: TextInputAction.next,
-                        onSubmitted: (_) => _nisFocus.requestFocus(),
-                        decoration: const InputDecoration(
-                          prefixIcon: Icon(Icons.laptop_mac_rounded, size: 19),
-                          hintText: 'Contoh: PPLG / RPL / TJKT',
-                        ),
+                        isValid: _majorNameCtrl.text.trim().length >= 2,
+                        onChanged: (_) => setState(() {}),
+                        onSubmitted: (_) => _nextStep(),
                       )
                     else
                       AppSelectField<int>(
@@ -802,19 +839,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             .toList(),
                         onChanged: (v) => setState(() => _majorId = v),
                       ),
-                    const SizedBox(height: 18),
-                    const _FieldLabel('NIS / NOMOR INDUK SISWA (OPSIONAL)'),
-                    TextField(
-                      controller: _nisCtrl,
-                      focusNode: _nisFocus,
-                      keyboardType: TextInputType.number,
-                      textInputAction: TextInputAction.next,
-                      onSubmitted: (_) => _nextStep(),
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.badge_outlined, size: 19),
-                        hintText: 'Nomor induk siswa (jika ada)',
-                      ),
-                    ),
                   ],
                 ),
         );
@@ -842,7 +866,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                       decoration: BoxDecoration(
                         color: AppColors.surfaceInput,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppColors.hairline),
                       ),
                       child: Row(
                         children: [
@@ -850,7 +873,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('MULAI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.4)),
+                                const Text('MULAI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.1)),
                                 const SizedBox(height: 3),
                                 Row(
                                   children: [
@@ -875,7 +898,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('ESTIMASI SELESAI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.4)),
+                                const Text('ESTIMASI SELESAI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.1)),
                                 const SizedBox(height: 3),
                                 Text(
                                   _fmtHumanDate(_estimatedEndDate),
@@ -906,7 +929,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               decoration: BoxDecoration(
                                 color: active ? AppColors.charcoal : AppColors.surfaceInput,
                                 borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: active ? AppColors.charcoal : AppColors.hairline),
                               ),
                               alignment: Alignment.center,
                               child: Text(
@@ -1038,7 +1060,6 @@ class _PricingCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: active ? AppColors.lime : AppColors.surfaceInput,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: active ? AppColors.lime : AppColors.hairline),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1090,29 +1111,37 @@ class _CheckPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      curve: Curves.easeOut,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
-        color: ok ? AppColors.emeraldSoft : AppColors.surfaceSecondary,
+        color: ok ? AppColors.emeraldSoft : AppColors.surfaceInput,
         borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: ok ? AppColors.emerald.withValues(alpha: 0.35) : AppColors.hairline,
+          width: 1,
+        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            ok ? Icons.check_circle_rounded : Icons.circle_outlined,
-            size: 13,
-            color: ok ? AppColors.emerald : AppColors.textMuted,
-          ),
-          const SizedBox(width: 5),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: ok ? AppColors.emerald : AppColors.textMuted,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              ok ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+              size: 13,
+              color: ok ? AppColors.emerald : const Color(0xFF94A3B8),
             ),
-          ),
-        ],
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: ok ? AppColors.emerald : AppColors.textMuted,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1125,10 +1154,10 @@ class _FieldLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(left: 2, bottom: 7),
       child: Text(
         text,
-        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primary, letterSpacing: 0.4),
+        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.35),
       ),
     );
   }
@@ -1157,7 +1186,6 @@ class _SelectChoiceCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? AppColors.charcoal : AppColors.surfaceInput,
           borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: selected ? AppColors.charcoal : AppColors.hairline),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1245,7 +1273,7 @@ class PendingApprovalScreen extends StatelessWidget {
                                     'STATUS: MENUNGGU APPROVAL',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: AppColors.lime, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                                    style: TextStyle(color: AppColors.lime, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.1),
                                   ),
                                 ),
                               ],
@@ -1261,7 +1289,7 @@ class PendingApprovalScreen extends StatelessWidget {
                           Text(
                             'Akun kamu sedang ditinjau oleh Admin Griyasoft. Setelah disetujui (Approved), kamu bisa langsung masuk dan absen.',
                             textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12.5, color: AppColors.charcoal.withValues(alpha: 0.8), height: 1.45, fontWeight: FontWeight.w600),
+                            style: const TextStyle(fontSize: 12.5, color: AppColors.charcoal, height: 1.45, fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(height: 16),
                           Container(

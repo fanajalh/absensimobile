@@ -6,6 +6,8 @@ import 'package:geolocator/geolocator.dart';
 
 import '../core/api_service.dart';
 import '../core/avatar_store.dart';
+import '../core/home_widget_service.dart';
+import '../core/notification_service.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'attendance_history_screen.dart';
@@ -27,6 +29,8 @@ class DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _todayData;
   int _journalsCount = 0;
   int _unpaidCount = 0;
+  int _unreadNotifs = 0;
+  List<dynamic> _notifications = [];
   bool _hasTodayJournal = false;
   Position? _position;
   bool _loading = true;
@@ -34,6 +38,7 @@ class DashboardScreenState extends State<DashboardScreen> {
   bool _submitting = false;
   DateTime _now = DateTime.now();
   Timer? _clockTimer;
+  Timer? _notifTimer;
 
   @override
   void initState() {
@@ -46,13 +51,31 @@ class DashboardScreenState extends State<DashboardScreen> {
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
+    _notifTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (mounted) _pollNotifications();
+    });
     _loadAll();
   }
 
   @override
   void dispose() {
     _clockTimer?.cancel();
+    _notifTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _pollNotifications() async {
+    try {
+      final res = await ApiService.instance.getNotifications();
+      if (!mounted) return;
+      final items = ApiService.asList(res['data']);
+      final unread = ApiService.asInt(res['unread_count']);
+      setState(() {
+        _notifications = items;
+        _unreadNotifs = unread;
+      });
+      await NotificationService.instance.processIncomingServerNotifications(items);
+    } catch (_) {}
   }
 
   Future<void> _loadAll({bool showFullLoader = true}) async {
@@ -63,29 +86,56 @@ class DashboardScreenState extends State<DashboardScreen> {
         ApiService.instance.getTodayAttendance(),
         ApiService.instance.getJournals().catchError((_) => <dynamic>[]),
         ApiService.instance.getPayments().catchError((_) => <String, dynamic>{}),
+        ApiService.instance.getNotifications().catchError((_) => <String, dynamic>{}),
       ]);
       if (!mounted) return;
       final meRes = ApiService.asMap(results[0]);
       final todayRes = ApiService.asMap(results[1]);
       final journals = ApiService.asList(results[2]);
       final paymentsRes = ApiService.asMap(results[3]);
+      final notifRes = ApiService.asMap(results[4]);
       final paymentItems = ApiService.asList(paymentsRes?['data']);
+      final notifItems = ApiService.asList(notifRes?['data']);
+      final unreadNotifs = ApiService.asInt(notifRes?['unread_count']);
       final unpaidCount = paymentItems.where((p) {
         final item = ApiService.asMap(p);
         final st = item?['status']?.toString() ?? '';
         return st == 'BELUM' || st == 'PENDING';
       }).length;
       final todayStr = '${_now.year}-${_now.month.toString().padLeft(2, '0')}-${_now.day.toString().padLeft(2, '0')}';
+      final hasTodayJournal = journals.any((j) => ApiService.asMap(j)?['date']?.toString() == todayStr);
 
       setState(() {
         _user = ApiService.asMap(meRes?['user']);
         _todayData = todayRes;
         _journalsCount = journals.length;
         _unpaidCount = unpaidCount;
-        _hasTodayJournal = journals.any((j) => ApiService.asMap(j)?['date']?.toString() == todayStr);
+        _unreadNotifs = unreadNotifs;
+        _notifications = notifItems;
+        _hasTodayJournal = hasTodayJournal;
       });
+
+      final att = ApiService.asMap(todayRes?['attendance']);
+      final schedule = ApiService.asMap(todayRes?['schedule']);
+      final hasIn = todayRes?['has_checked_in'] == true;
+      final hasOut = todayRes?['has_checked_out'] == true;
+
+      NotificationService.instance.processIncomingServerNotifications(notifItems);
+      NotificationService.instance.syncAttendanceReminders(
+        schedule: schedule,
+        hasCheckedIn: hasIn,
+        hasCheckedOut: hasOut,
+      );
+      HomeWidgetService.instance.updateAttendanceWidget(
+        hasCheckedIn: hasIn,
+        hasCheckedOut: hasOut,
+        hasTodayJournal: hasTodayJournal,
+        checkInTime: att?['check_in_time']?.toString(),
+        checkOutTime: att?['check_out_time']?.toString(),
+        journalsCount: journals.length,
+      );
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -113,9 +163,7 @@ class DashboardScreenState extends State<DashboardScreen> {
     final hasIn = _todayData?['has_checked_in'] == true;
     final hasOut = _todayData?['has_checked_out'] == true;
     if (hasIn && hasOut) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Presensi hari ini sudah selesai (Masuk & Pulang).')),
-      );
+      AppTopToast.info(context, 'Presensi hari ini sudah selesai (Masuk & Pulang).');
       return;
     }
 
@@ -154,13 +202,22 @@ class DashboardScreenState extends State<DashboardScreen> {
         photo: photo,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res['message']?.toString() ?? 'Presensi tercatat!'), backgroundColor: AppColors.emerald),
-      );
-      await _loadAll(showFullLoader: false);
+      final att = ApiService.asMap(res['attendance']) ?? ApiService.asMap(res['data']);
+      final statusStr = att?['status']?.toString().toUpperCase() ?? '';
+      final msgStr = res['message']?.toString() ?? '';
+      final isLate = statusStr == 'LATE' || msgStr.toLowerCase().contains('terlambat');
+      await Future.wait([
+        showAttendanceSuccessDialog(
+          context,
+          isCheckOut: hasIn,
+          subtitle: msgStr,
+          isLate: isLate,
+        ),
+        _loadAll(showFullLoader: false),
+      ]);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
+      AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -172,6 +229,123 @@ class DashboardScreenState extends State<DashboardScreen> {
       MaterialPageRoute(
         builder: (_) => AttendanceMapScreen(schedule: schedule, position: _position, onCheckAction: triggerCheckAction),
       ),
+    );
+  }
+
+  Future<void> _openNotificationsSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) {
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.72),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Notifikasi',
+                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: AppColors.charcoal),
+                        ),
+                      ),
+                      if (_unreadNotifs > 0)
+                        TextButton(
+                          onPressed: () async {
+                            await ApiService.instance.markNotificationsRead();
+                            if (mounted) setState(() => _unreadNotifs = 0);
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          },
+                          child: const Text('Tandai dibaca', style: TextStyle(fontWeight: FontWeight.w800)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_notifications.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: Text(
+                          'Belum ada notifikasi verifikasi atau pengingat.',
+                          style: TextStyle(fontSize: 13, color: AppColors.textMuted),
+                        ),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _notifications.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final n = ApiService.asMap(_notifications[idx]) ?? const <String, dynamic>{};
+                          final unread = n['is_read'] != true;
+                          return Container(
+                            padding: const EdgeInsets.all(13),
+                            decoration: BoxDecoration(
+                              color: unread ? AppColors.surfaceSoft : AppColors.surfaceInput,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  decoration: BoxDecoration(
+                                    color: unread ? AppColors.primary : Colors.white,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    Icons.notifications_rounded,
+                                    size: 17,
+                                    color: unread ? AppColors.lime : AppColors.textMuted,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        n['title']?.toString() ?? '-',
+                                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        n['body']?.toString() ?? '-',
+                                        style: const TextStyle(fontSize: 12, color: AppColors.textMuted, height: 1.35),
+                                      ),
+                                      if (n['time_ago'] != null) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          n['time_ago'].toString(),
+                                          style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppColors.primary),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -331,7 +505,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                                   children: [
                                     Text(
                                       _greeting(),
-                                      style: TextStyle(color: AppColors.lime.withValues(alpha: 0.95), fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.2),
+                                      style: const TextStyle(color: AppColors.lime, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.2),
                                     ),
                                     Text(
                                       userName,
@@ -343,7 +517,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                                       student?['school']?.toString() ?? 'Peserta PKL',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 11),
+                                      style: const TextStyle(color: AppColors.surfaceSoft, fontSize: 11.5, fontWeight: FontWeight.w500),
                                     ),
                                   ],
                                 ),
@@ -372,6 +546,29 @@ class DashboardScreenState extends State<DashboardScreen> {
                             _BlueHeaderIcon(
                               onTap: _openMapScreen,
                               child: const Icon(Icons.location_on_rounded, color: AppColors.lime, size: 18),
+                            ),
+                            const SizedBox(width: 4),
+                            _BlueHeaderIcon(
+                              onTap: _openNotificationsSheet,
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  const Icon(Icons.notifications_rounded, color: Colors.white, size: 18),
+                                  if (_unreadNotifs > 0)
+                                    Positioned(
+                                      right: -2,
+                                      top: -2,
+                                      child: Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: const BoxDecoration(
+                                          color: AppColors.rose,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
@@ -425,7 +622,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w700,
-                                    color: isToday ? AppColors.charcoal : Colors.white.withValues(alpha: 0.82),
+                                    color: isToday ? AppColors.charcoal : Colors.white,
                                   ),
                                 ),
                                 const SizedBox(height: 5),
@@ -447,17 +644,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                                     ),
                                   ),
                                 ),
-                                if (isToday) ...[
-                                  const SizedBox(height: 3),
-                                  Container(
-                                    width: 5,
-                                    height: 5,
-                                    decoration: BoxDecoration(
-                                      color: hasIn ? AppColors.emerald : AppColors.charcoal.withValues(alpha: 0.35),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                ],
                               ],
                             ),
                           ),
@@ -496,13 +682,13 @@ class DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Riwayat', icon: Icons.bar_chart_rounded, onTap: () => _pushScreen(const AttendanceHistoryScreen(asPushedPage: true))),
                   const SizedBox(width: 8),
-                  _QuickPill(label: 'Jurnal', icon: Icons.menu_book_rounded, onTap: () => _pushScreen(const JournalScreen())),
+                  _QuickPill(label: 'Jurnal', icon: Icons.menu_book_rounded, onTap: () => widget.onSelectTab(1)),
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Izin', icon: Icons.event_note_rounded, onTap: () => _pushScreen(const LeaveScreen())),
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Proyek', icon: Icons.folder_open_rounded, onTap: () => widget.onSelectTab(2)),
                   const SizedBox(width: 8),
-                  _QuickPill(label: 'Tagihan', icon: Icons.payments_outlined, onTap: () => widget.onSelectTab(1)),
+                  _QuickPill(label: 'Tagihan', icon: Icons.payments_outlined, onTap: () => _pushScreen(const PaymentsScreen())),
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Testimoni', icon: Icons.star_outline_rounded, onTap: () => _pushScreen(const TestimonialScreen())),
                   const SizedBox(width: 8),
@@ -549,7 +735,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                                     'Shift ${schedule?['check_in_start'] ?? '07:00'} – ${schedule?['check_out_start'] ?? '16:00'} WIB',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.charcoal.withValues(alpha: 0.72)),
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.charcoal),
                                   ),
                                 ],
                               ),
@@ -730,14 +916,13 @@ class DashboardScreenState extends State<DashboardScreen> {
                 child: FadeSlideIn(
                   delayMs: 60,
                   child: BouncyTap(
-                    onTap: () => widget.onSelectTab(1),
+                    onTap: () => _pushScreen(const PaymentsScreen()),
                     scaleDown: 0.98,
                     child: Container(
                       padding: const EdgeInsets.all(15),
                       decoration: BoxDecoration(
                         color: AppColors.roseSoft,
                         borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: AppColors.rose.withValues(alpha: 0.25)),
                       ),
                       child: Row(
                         children: [
@@ -795,7 +980,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: AppColors.hairline),
                           boxShadow: AppShadows.softCard,
                         ),
                         child: Row(
@@ -860,7 +1044,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: AppColors.hairline),
                           boxShadow: AppShadows.softCard,
                         ),
                         child: Row(
@@ -953,7 +1136,6 @@ class _QuickPill extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: AppColors.hairline),
           boxShadow: AppShadows.subtlePill,
         ),
         child: Row(
@@ -977,11 +1159,10 @@ class _ScoreDigitBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 18),
       decoration: BoxDecoration(
         color: muted ? AppColors.canvas : AppColors.lime,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: muted ? AppColors.hairline : AppColors.limeDeep),
+        borderRadius: BorderRadius.circular(20),
       ),
       alignment: Alignment.center,
       child: FittedBox(
@@ -989,7 +1170,7 @@ class _ScoreDigitBox extends StatelessWidget {
         child: Text(
           digits,
           style: const TextStyle(
-            fontSize: 30,
+            fontSize: 34,
             height: 1.05,
             fontWeight: FontWeight.w900,
             letterSpacing: 1.0,
@@ -1034,7 +1215,6 @@ class _AttendancePreviewTile extends StatelessWidget {
         decoration: BoxDecoration(
           color: AppColors.canvas,
           borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: done ? accent.withValues(alpha: 0.35) : AppColors.hairline),
         ),
         child: Row(
           children: [
@@ -1043,7 +1223,7 @@ class _AttendancePreviewTile extends StatelessWidget {
               child: Container(
                 width: 38,
                 height: 38,
-                color: done ? accent.withValues(alpha: 0.14) : Colors.white,
+                color: done ? AppColors.emeraldSoft : Colors.white,
                 alignment: Alignment.center,
                 child: hasPhoto
                     ? Image.network(

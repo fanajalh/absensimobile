@@ -375,7 +375,7 @@ class AppPrimaryPillButton extends StatelessWidget {
               width: circleSize,
               height: circleSize,
               decoration: BoxDecoration(
-                color: (disabled && !loading) ? AppColors.lime.withValues(alpha: 0.65) : AppColors.lime,
+                color: (disabled && !loading) ? AppColors.surfaceSecondary : AppColors.lime,
                 shape: BoxShape.circle,
               ),
               child: loading
@@ -417,7 +417,6 @@ class AppEmptyStateCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: AppColors.hairline),
         boxShadow: AppShadows.softCard,
       ),
       child: Column(
@@ -511,7 +510,6 @@ class IosInsetGroupedList extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        border: Border.all(color: AppColors.hairline),
       ),
       child: Material(
         color: Colors.transparent,
@@ -690,7 +688,6 @@ class AppSegmentedFilter<T> extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppColors.surfaceSecondary,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.hairline),
       ),
       child: Row(
         children: options.map((opt) {
@@ -728,6 +725,375 @@ class AppSegmentedFilter<T> extends StatelessWidget {
           );
         }).toList(),
       ),
+    );
+  }
+}
+
+/// Modern focus-reactive input field designed for crisp mobile typing UX.
+/// Features animated label color, 34x34 leading icon badge, crisp 3px flat focus ring,
+/// tap-anywhere focus, tap-outside keyboard dismiss, clear button, and password toggle.
+class AppTextField extends StatefulWidget {
+  const AppTextField({
+    super.key,
+    required this.controller,
+    this.label,
+    this.requiredMark = false,
+    this.labelTrailing,
+    this.hintText,
+    this.helperText,
+    this.errorText,
+    this.prefixIcon,
+    this.suffix,
+    this.focusNode,
+    this.keyboardType,
+    this.textInputAction,
+    this.textCapitalization = TextCapitalization.none,
+    this.autofillHints,
+    this.isPassword = false,
+    this.showClearButton = true,
+    this.isValid = false,
+    this.readOnly = false,
+    this.enabled = true,
+    this.minLines = 1,
+    this.maxLines = 1,
+    this.maxLength,
+    this.showCounter = false,
+    this.onChanged,
+    this.onSubmitted,
+    this.onTap,
+  });
+
+  final TextEditingController controller;
+  final String? label;
+  final bool requiredMark;
+  final Widget? labelTrailing;
+  final String? hintText;
+  final String? helperText;
+  final String? errorText;
+  final IconData? prefixIcon;
+  final Widget? suffix;
+  final FocusNode? focusNode;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final TextCapitalization textCapitalization;
+  final Iterable<String>? autofillHints;
+  final bool isPassword;
+  final bool showClearButton;
+  final bool isValid;
+  final bool readOnly;
+  final bool enabled;
+  final int minLines;
+  final int maxLines;
+  final int? maxLength;
+  final bool showCounter;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final VoidCallback? onTap;
+
+  @override
+  State<AppTextField> createState() => _AppTextFieldState();
+}
+
+class _AppTextFieldState extends State<AppTextField> {
+  FocusNode? _internalFocus;
+  late bool _obscure;
+  bool _focused = false;
+  bool _hasText = false;
+
+  FocusNode get _focusNode => widget.focusNode ?? (_internalFocus ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _obscure = widget.isPassword;
+    _hasText = widget.controller.text.isNotEmpty;
+    _focused = _focusNode.hasFocus;
+    _focusNode.addListener(_handleFocusChange);
+    widget.controller.addListener(_handleTextChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant AppTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _internalFocus)?.removeListener(_handleFocusChange);
+      if (widget.focusNode != null) {
+        _internalFocus?.dispose();
+        _internalFocus = null;
+      }
+      _focused = _focusNode.hasFocus;
+      _focusNode.addListener(_handleFocusChange);
+    }
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_handleTextChange);
+      _hasText = widget.controller.text.isNotEmpty;
+      widget.controller.addListener(_handleTextChange);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocusChange);
+    widget.controller.removeListener(_handleTextChange);
+    _internalFocus?.dispose();
+    super.dispose();
+  }
+
+  void _handleFocusChange() {
+    if (!mounted) return;
+    final next = _focusNode.hasFocus;
+    if (next != _focused) {
+      setState(() => _focused = next);
+    }
+  }
+
+  void _handleTextChange() {
+    if (!mounted) return;
+    final nextHasText = widget.controller.text.isNotEmpty;
+    if (nextHasText != _hasText || widget.showCounter || widget.maxLength != null) {
+      setState(() => _hasText = nextHasText);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasError = widget.errorText != null && widget.errorText!.isNotEmpty;
+    final isMultiline = widget.maxLines > 1 || widget.minLines > 1;
+    final showClear = widget.showClearButton &&
+        !widget.isPassword &&
+        !widget.readOnly &&
+        widget.enabled &&
+        !isMultiline &&
+        _focused &&
+        _hasText;
+
+    final Color bgColor;
+    final Color borderColor;
+    final double borderWidth;
+
+    if (hasError) {
+      bgColor = AppColors.roseSoft;
+      borderColor = AppColors.rose;
+      borderWidth = 1.4;
+    } else if (_focused) {
+      bgColor = AppColors.surface;
+      borderColor = AppColors.primary;
+      borderWidth = 1.5;
+    } else {
+      bgColor = AppColors.surfaceInput;
+      borderColor = AppColors.hairline;
+      borderWidth = 1.0;
+    }
+
+    final Color iconColor;
+    if (hasError) {
+      iconColor = AppColors.rose;
+    } else if (_focused) {
+      iconColor = AppColors.primary;
+    } else {
+      iconColor = AppColors.textMuted;
+    }
+
+    final Color labelColor = hasError
+        ? AppColors.rose
+        : _focused
+            ? AppColors.primary
+            : AppColors.textMuted;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.label != null || widget.labelTrailing != null) ...[
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 6),
+            child: Row(
+              children: [
+                if (widget.label != null)
+                  Expanded(
+                    child: AnimatedDefaultTextStyle(
+                      duration: const Duration(milliseconds: 140),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: labelColor,
+                        letterSpacing: 0.2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              widget.label!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (widget.requiredMark) ...[
+                            const SizedBox(width: 2),
+                            Text(
+                              '*',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: hasError ? AppColors.rose : AppColors.primary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                if (widget.labelTrailing != null) ...[
+                  const SizedBox(width: 8),
+                  widget.labelTrailing!,
+                ],
+              ],
+            ),
+          ),
+        ],
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (widget.onTap != null) {
+              widget.onTap!();
+              return;
+            }
+            if (widget.enabled && !widget.readOnly && !_focusNode.hasFocus) {
+              _focusNode.requestFocus();
+            }
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 150),
+            curve: Curves.easeOut,
+            padding: EdgeInsets.fromLTRB(
+              14,
+              isMultiline ? 11 : 6,
+              10,
+              isMultiline ? 11 : 6,
+            ),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: borderColor, width: borderWidth),
+            ),
+            child: Row(
+              crossAxisAlignment: isMultiline ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+              children: [
+                if (widget.prefixIcon != null) ...[
+                  Padding(
+                    padding: EdgeInsets.only(top: isMultiline ? 3 : 0),
+                    child: Icon(widget.prefixIcon, size: 19, color: iconColor),
+                  ),
+                  const SizedBox(width: 11),
+                ],
+                Expanded(
+                  child: TextField(
+                    controller: widget.controller,
+                    focusNode: _focusNode,
+                    enabled: widget.enabled,
+                    readOnly: widget.readOnly,
+                    obscureText: widget.isPassword ? _obscure : false,
+                    obscuringCharacter: '•',
+                    keyboardType: widget.keyboardType,
+                    textInputAction: widget.textInputAction,
+                    textCapitalization: widget.textCapitalization,
+                    autofillHints: widget.autofillHints,
+                    minLines: widget.minLines,
+                    maxLines: widget.isPassword ? 1 : widget.maxLines,
+                    maxLength: widget.maxLength,
+                    cursorColor: AppColors.primary,
+                    cursorWidth: 1.8,
+                    cursorRadius: const Radius.circular(2),
+                    scrollPadding: const EdgeInsets.only(bottom: 130),
+                    onTapOutside: (_) => FocusScope.of(context).unfocus(),
+                    onChanged: widget.onChanged,
+                    onSubmitted: widget.onSubmitted,
+                    onTap: widget.onTap,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                      color: AppColors.charcoal,
+                      height: 1.4,
+                    ),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      filled: false,
+                      counterText: '',
+                      hintText: widget.hintText,
+                      hintStyle: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w400,
+                        color: Color(0xFF94A3B8),
+                      ),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      errorBorder: InputBorder.none,
+                      focusedErrorBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      contentPadding: EdgeInsets.symmetric(
+                        vertical: isMultiline ? 3 : 8,
+                      ),
+                    ),
+                  ),
+                ),
+                if (showClear) ...[
+                  const SizedBox(width: 4),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      widget.controller.clear();
+                      widget.onChanged?.call('');
+                    },
+                    child: const Padding(
+                      padding: EdgeInsets.all(5),
+                      child: Icon(Icons.close_rounded, size: 17, color: AppColors.textMuted),
+                    ),
+                  ),
+                ],
+                if (widget.isPassword) ...[
+                  const SizedBox(width: 2),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      setState(() => _obscure = !_obscure);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Icon(
+                        _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                        size: 19,
+                        color: _obscure ? AppColors.textMuted : AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+                if (widget.suffix != null) ...[
+                  const SizedBox(width: 4),
+                  widget.suffix!,
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (hasError || widget.helperText != null) ...[
+          const SizedBox(height: 5),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Text(
+              hasError ? widget.errorText! : widget.helperText!,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: hasError ? FontWeight.w600 : FontWeight.w400,
+                color: hasError ? AppColors.rose : AppColors.textMuted,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -796,11 +1162,8 @@ class AppSelectField<T> extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
         decoration: BoxDecoration(
           color: AppColors.surfaceInput,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: hasValue ? AppColors.primary : AppColors.hairline,
-            width: hasValue ? 1.4 : 1.0,
-          ),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.hairline, width: 1.0),
         ),
         child: Row(
           children: [
@@ -809,33 +1172,25 @@ class AppSelectField<T> extends StatelessWidget {
               size: 19,
               color: hasValue ? AppColors.primary : AppColors.textMuted,
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 11),
             Expanded(
               child: Text(
                 hasValue ? selected.label : hint,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: hasValue ? FontWeight.w700 : FontWeight.w500,
-                  color: hasValue ? AppColors.charcoal : AppColors.textMuted,
+                  fontSize: 13.8,
+                  fontWeight: hasValue ? FontWeight.w600 : FontWeight.w400,
+                  color: hasValue ? AppColors.charcoal : const Color(0xFF94A3B8),
                   height: 1.3,
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: hasValue ? AppColors.lime : AppColors.surfaceSoft,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 19,
-                color: hasValue ? AppColors.charcoal : AppColors.primary,
-              ),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 20,
+              color: hasValue ? AppColors.charcoal : AppColors.textMuted,
             ),
           ],
         ),
@@ -970,22 +1325,12 @@ class _AppOptionSheetState<T> extends State<_AppOptionSheet<T>> {
                 ),
                 if (showSearch) ...[
                   const SizedBox(height: 12),
-                  TextField(
+                  AppTextField(
                     controller: _searchCtrl,
+                    prefixIcon: Icons.search_rounded,
+                    hintText: 'Cari pilihan...',
+                    textInputAction: TextInputAction.search,
                     onChanged: (v) => setState(() => _query = v),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search_rounded, size: 19),
-                      hintText: 'Cari pilihan...',
-                      suffixIcon: _query.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear_rounded, size: 18),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() => _query = '');
-                              },
-                            )
-                          : null,
-                    ),
                   ),
                 ],
                 const SizedBox(height: 12),
@@ -1024,9 +1369,6 @@ class _AppOptionSheetState<T> extends State<_AppOptionSheet<T>> {
                                 decoration: BoxDecoration(
                                   color: selected ? AppColors.charcoal : AppColors.surfaceInput,
                                   borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: selected ? AppColors.charcoal : AppColors.hairline,
-                                  ),
                                 ),
                                 child: Row(
                                   children: [
@@ -1072,10 +1414,6 @@ class _AppOptionSheetState<T> extends State<_AppOptionSheet<T>> {
                                       decoration: BoxDecoration(
                                         color: selected ? AppColors.lime : Colors.white,
                                         shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: selected ? AppColors.lime : AppColors.hairline,
-                                          width: 1.5,
-                                        ),
                                       ),
                                       child: selected
                                           ? const Icon(Icons.check_rounded, size: 15, color: AppColors.charcoal)
@@ -1278,9 +1616,7 @@ class _AvatarPickerSheetState extends State<_AvatarPickerSheet> {
       if (mounted) Navigator.pop(context);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Gagal mengambil foto kamera.')),
-        );
+        AppTopToast.error(context, 'Gagal mengambil foto kamera.');
       }
     }
   }
@@ -1412,9 +1748,6 @@ class _AvatarPickerSheetState extends State<_AvatarPickerSheet> {
                             decoration: BoxDecoration(
                               color: selected ? AppColors.charcoal : AppColors.surfaceInput,
                               borderRadius: BorderRadius.circular(18),
-                              border: Border.all(
-                                color: selected ? AppColors.charcoal : AppColors.hairline,
-                              ),
                             ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -1428,10 +1761,9 @@ class _AvatarPickerSheetState extends State<_AvatarPickerSheet> {
                                       decoration: BoxDecoration(
                                         color: Colors.white,
                                         shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: selected ? AppColors.lime : AppColors.hairline,
-                                          width: selected ? 2.2 : 1,
-                                        ),
+                                        border: selected
+                                            ? Border.all(color: AppColors.lime, width: 2.2)
+                                            : null,
                                       ),
                                       child: ClipOval(
                                         child: cachedSvg != null
@@ -1748,8 +2080,8 @@ class _CharacterRefreshIndicatorState extends State<CharacterRefreshIndicator>
   }
 }
 
-/// Clean circular page loading spinner (flat Electric Blue ring).
-class AppLoadingIndicator extends StatelessWidget {
+/// Custom Griyasoft dual-arc animated loading indicator.
+class AppLoadingIndicator extends StatefulWidget {
   const AppLoadingIndicator({
     super.key,
     this.size = 34,
@@ -1762,15 +2094,699 @@ class AppLoadingIndicator extends StatelessWidget {
   final double strokeWidth;
 
   @override
+  State<AppLoadingIndicator> createState() => _AppLoadingIndicatorState();
+}
+
+class _AppLoadingIndicatorState extends State<AppLoadingIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final accentColor = widget.color == AppColors.primary
+        ? AppColors.lime
+        : widget.color.withValues(alpha: 0.45);
+
     return SizedBox(
-      width: size,
-      height: size,
-      child: CircularProgressIndicator(
-        color: color,
-        strokeWidth: strokeWidth,
-        strokeCap: StrokeCap.round,
+      width: widget.size,
+      height: widget.size,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) {
+          return CustomPaint(
+            painter: _GriyasoftSpinnerPainter(
+              progress: _ctrl.value,
+              primaryColor: widget.color,
+              accentColor: accentColor,
+              strokeWidth: widget.strokeWidth,
+            ),
+          );
+        },
       ),
     );
   }
+}
+
+class _GriyasoftSpinnerPainter extends CustomPainter {
+  const _GriyasoftSpinnerPainter({
+    required this.progress,
+    required this.primaryColor,
+    required this.accentColor,
+    required this.strokeWidth,
+  });
+
+  final double progress;
+  final Color primaryColor;
+  final Color accentColor;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final outerRadius = (size.shortestSide - strokeWidth) / 2;
+    if (outerRadius <= 0) return;
+
+    // Subtle track ring
+    canvas.drawCircle(
+      center,
+      outerRadius,
+      Paint()
+        ..color = primaryColor.withValues(alpha: 0.14)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
+    );
+
+    // Outer primary arc
+    const pi2 = 6.283185307179586;
+    final startAngle = progress * pi2;
+    canvas.drawArc(
+      Rect.fromCircle(center: center, radius: outerRadius),
+      startAngle,
+      pi2 * 0.42,
+      false,
+      Paint()
+        ..color = primaryColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Inner counter-rotating accent arc
+    final innerRadius = outerRadius * 0.58;
+    if (innerRadius > 2) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: innerRadius),
+        -progress * pi2 * 1.4,
+        pi2 * 0.34,
+        false,
+        Paint()
+          ..color = accentColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (strokeWidth * 0.82).clamp(1.8, 3.0)
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _GriyasoftSpinnerPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.primaryColor != primaryColor ||
+      oldDelegate.accentColor != accentColor ||
+      oldDelegate.strokeWidth != strokeWidth;
+}
+
+enum AppToastType { info, success, error }
+
+/// Top-anchored slide-down notification banner replacing bottom SnackBars.
+class AppTopToast {
+  static OverlayEntry? _activeEntry;
+  static Timer? _dismissTimer;
+
+  static void show(
+    BuildContext context,
+    String message, {
+    AppToastType type = AppToastType.info,
+    Duration duration = const Duration(milliseconds: 2800),
+  }) {
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+
+    _dismissTimer?.cancel();
+    _activeEntry?.remove();
+    _activeEntry = null;
+
+    late OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (ctx) => _TopToastOverlay(
+        message: message,
+        type: type,
+        onDismiss: () {
+          _dismissTimer?.cancel();
+          if (_activeEntry == entry) {
+            _activeEntry?.remove();
+            _activeEntry = null;
+          }
+        },
+      ),
+    );
+
+    _activeEntry = entry;
+    overlay.insert(entry);
+    _dismissTimer = Timer(duration, () {
+      if (_activeEntry == entry) {
+        _activeEntry?.remove();
+        _activeEntry = null;
+      }
+    });
+  }
+
+  static void success(BuildContext context, String message) =>
+      show(context, message, type: AppToastType.success);
+
+  static void error(BuildContext context, String message) =>
+      show(context, message, type: AppToastType.error);
+
+  static void info(BuildContext context, String message) =>
+      show(context, message, type: AppToastType.info);
+}
+
+class _TopToastOverlay extends StatefulWidget {
+  const _TopToastOverlay({
+    required this.message,
+    required this.type,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final AppToastType type;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_TopToastOverlay> createState() => _TopToastOverlayState();
+}
+
+class _TopToastOverlayState extends State<_TopToastOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<Offset> _slide;
+  late final Animation<double> _fade;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+    final curved = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    _slide = Tween<Offset>(begin: const Offset(0, -1.1), end: Offset.zero).animate(curved);
+    _fade = CurvedAnimation(parent: _ctrl, curve: Curves.easeOut);
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final topPad = MediaQuery.paddingOf(context).top;
+    final (Color bg, Color iconBg, Color iconColor, IconData icon) = switch (widget.type) {
+      AppToastType.success => (
+          AppColors.emerald,
+          Colors.white.withValues(alpha: 0.2),
+          Colors.white,
+          Icons.check_circle_rounded,
+        ),
+      AppToastType.error => (
+          AppColors.rose,
+          Colors.white.withValues(alpha: 0.2),
+          Colors.white,
+          Icons.error_rounded,
+        ),
+      AppToastType.info => (
+          AppColors.charcoal,
+          AppColors.lime,
+          AppColors.charcoal,
+          Icons.notifications_active_rounded,
+        ),
+    };
+
+    return Positioned(
+      top: topPad + 10,
+      left: 14,
+      right: 14,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
+          child: SlideTransition(
+            position: _slide,
+            child: FadeTransition(
+              opacity: _fade,
+              child: Dismissible(
+                key: UniqueKey(),
+                direction: DismissDirection.up,
+                onDismissed: (_) => widget.onDismiss(),
+                child: Material(
+                  color: Colors.transparent,
+                  child: GestureDetector(
+                    onTap: widget.onDismiss,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: bg,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: iconBg,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(icon, size: 18, color: iconColor),
+                          ),
+                          const SizedBox(width: 11),
+                          Expanded(
+                            child: Text(
+                              widget.message,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                height: 1.35,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: Colors.white.withValues(alpha: 0.75),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-screen GoPay-style attendance success celebration screen.
+Future<void> showAttendanceSuccessDialog(
+  BuildContext context, {
+  required bool isCheckOut,
+  String? subtitle,
+  bool isLate = false,
+}) async {
+  HapticFeedback.mediumImpact();
+
+  await Navigator.of(context, rootNavigator: true).push<void>(
+    PageRouteBuilder<void>(
+      opaque: true,
+      transitionDuration: const Duration(milliseconds: 300),
+      reverseTransitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (routeCtx, _, _) => _AttendanceSuccessFullScreen(
+        isCheckOut: isCheckOut,
+        subtitle: subtitle,
+        isLate: isLate,
+      ),
+      transitionsBuilder: (_, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.06),
+              end: Offset.zero,
+            ).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class _AttendanceSuccessFullScreen extends StatefulWidget {
+  const _AttendanceSuccessFullScreen({
+    required this.isCheckOut,
+    this.subtitle,
+    this.isLate = false,
+  });
+
+  final bool isCheckOut;
+  final String? subtitle;
+  final bool isLate;
+
+  @override
+  State<_AttendanceSuccessFullScreen> createState() => _AttendanceSuccessFullScreenState();
+}
+
+class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _ringScale;
+  late final Animation<double> _checkProgress;
+  late final Animation<double> _contentFade;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 950),
+    )..forward();
+    _ringScale = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Interval(0.0, 0.52, curve: Curves.elasticOut),
+    );
+    _checkProgress = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Interval(0.28, 0.80, curve: Curves.easeOutCubic),
+    );
+    _contentFade = CurvedAnimation(
+      parent: _ctrl,
+      curve: const Interval(0.45, 1.0, curve: Curves.easeOut),
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  String _formatTodayIndo(DateTime dt) {
+    const days = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+    const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return '${days[dt.weekday]}, ${dt.day} ${months[dt.month]} ${dt.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final hhmm = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} WIB';
+    final topPad = MediaQuery.paddingOf(context).top;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+
+    final headline = widget.isCheckOut
+        ? 'Terima kasih sudah\nabsen pulang hari ini!'
+        : (widget.isLate
+            ? 'Absen masuk berhasil\ndicatat hari ini!'
+            : 'Terima kasih sudah\nabsen tepat waktu!');
+
+    final subtext = widget.subtitle?.trim().isNotEmpty == true
+        ? widget.subtitle!
+        : (widget.isCheckOut
+            ? 'Aktivitas PKL hari ini selesai. Hati-hati di jalan!'
+            : 'Semangat menjalani aktivitas PKL hari ini di Griyasoft.');
+
+    return Scaffold(
+      backgroundColor: AppColors.primary,
+      body: SafeArea(
+        top: false,
+        bottom: false,
+        child: MobileMaxWidth(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(20, topPad + 16, 20, bottomPad > 0 ? bottomPad + 16 : 24),
+            child: Column(
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppColors.primaryChip,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.verified_rounded, size: 15, color: AppColors.lime),
+                          const SizedBox(width: 6),
+                          Text(
+                            widget.isCheckOut ? 'ABSEN PULANG' : 'ABSEN MASUK',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => Navigator.of(context).pop(),
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: const BoxDecoration(
+                          color: AppColors.primaryChip,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.close_rounded, color: Colors.white, size: 20),
+                      ),
+                    ),
+                  ],
+                ),
+                const Spacer(flex: 2),
+                AnimatedBuilder(
+                  animation: _ctrl,
+                  builder: (_, _) {
+                    return Transform.scale(
+                      scale: _ringScale.value.clamp(0.4, 1.12),
+                      child: Container(
+                        width: 118,
+                        height: 118,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.emerald,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppColors.lime, width: 4.5),
+                          ),
+                          child: CustomPaint(
+                            painter: _AnimatedCheckPainter(progress: _checkProgress.value),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 26),
+                FadeTransition(
+                  opacity: _contentFade,
+                  child: Column(
+                    children: [
+                      Text(
+                        headline,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: -0.4,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        subtext,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Color(0xFFDCEBFF),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          height: 1.45,
+                        ),
+                      ),
+                      const SizedBox(height: 26),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(18),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Column(
+                          children: [
+                            _SuccessDetailRow(
+                              label: 'Jenis Presensi',
+                              value: widget.isCheckOut ? 'Absen Pulang' : 'Absen Masuk',
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 11),
+                              child: Divider(height: 1),
+                            ),
+                            _SuccessDetailRow(
+                              label: 'Waktu Tercatat',
+                              value: hhmm,
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 11),
+                              child: Divider(height: 1),
+                            ),
+                            _SuccessDetailRow(
+                              label: 'Tanggal',
+                              value: _formatTodayIndo(now),
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 11),
+                              child: Divider(height: 1),
+                            ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Status',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: widget.isLate ? AppColors.amberSoft : AppColors.emeraldSoft,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    widget.isLate ? 'TERLAMBAT' : 'TEPAT WAKTU',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: widget.isLate ? AppColors.amber : AppColors.emerald,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Spacer(flex: 3),
+                BouncyTap(
+                  onTap: () => Navigator.of(context).pop(),
+                  child: Container(
+                    width: double.infinity,
+                    height: 54,
+                    decoration: BoxDecoration(
+                      color: AppColors.lime,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Text(
+                      'Selesai',
+                      style: TextStyle(
+                        color: AppColors.charcoal,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.2,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SuccessDetailRow extends StatelessWidget {
+  const _SuccessDetailRow({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: AppColors.textMuted,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: AppColors.charcoal,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AnimatedCheckPainter extends CustomPainter {
+  const _AnimatedCheckPainter({required this.progress});
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (progress <= 0) return;
+
+    final p1 = Offset(size.width * 0.28, size.height * 0.52);
+    final p2 = Offset(size.width * 0.44, size.height * 0.67);
+    final p3 = Offset(size.width * 0.73, size.height * 0.35);
+
+    final path = Path()..moveTo(p1.dx, p1.dy);
+    if (progress < 0.4) {
+      final t = (progress / 0.4).clamp(0.0, 1.0);
+      final mid = Offset.lerp(p1, p2, t)!;
+      path.lineTo(mid.dx, mid.dy);
+    } else {
+      path.lineTo(p2.dx, p2.dy);
+      final t = ((progress - 0.4) / 0.6).clamp(0.0, 1.0);
+      final end = Offset.lerp(p2, p3, t)!;
+      path.lineTo(end.dx, end.dy);
+    }
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 5.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _AnimatedCheckPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }

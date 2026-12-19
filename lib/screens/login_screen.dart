@@ -20,7 +20,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailCtrl = TextEditingController(text: 'siswa@griyasoft.id');
   final _passCtrl = TextEditingController(text: 'password');
   final _urlCtrl = TextEditingController();
-  bool _obscure = true;
+  final _passFocus = FocusNode();
   bool _loading = false;
   bool _showServer = false;
 
@@ -41,14 +41,13 @@ class _LoginScreenState extends State<LoginScreen> {
     _emailCtrl.dispose();
     _passCtrl.dispose();
     _urlCtrl.dispose();
+    _passFocus.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
     if (_emailCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Email dan kata sandi wajib diisi.'), backgroundColor: AppColors.rose),
-      );
+      AppTopToast.error(context, 'Email dan kata sandi wajib diisi.');
       return;
     }
     HapticFeedback.lightImpact();
@@ -105,11 +104,11 @@ class _LoginScreenState extends State<LoginScreen> {
           MaterialPageRoute(builder: (_) => const MainShell(initialPending: true)),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message), backgroundColor: AppColors.rose));
+        AppTopToast.error(context, e.message);
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
+      AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -140,9 +139,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           Container(
                             width: 28,
                             height: 28,
-                            decoration: const BoxDecoration(color: AppColors.lime, shape: BoxShape.circle),
-                            alignment: Alignment.center,
-                            child: const Text('G', style: TextStyle(color: AppColors.charcoal, fontWeight: FontWeight.w900, fontSize: 13)),
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+                            child: ClipOval(
+                              child: Image.asset('assets/images/logo-icon.png', fit: BoxFit.contain),
+                            ),
                           ),
                           const SizedBox(width: 8),
                           const Text('Griyasoft PKL', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13)),
@@ -308,69 +309,59 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                                 const SizedBox(height: 14),
                                 Container(
-                                  padding: const EdgeInsets.all(14),
-                                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Padding(
-                                        padding: EdgeInsets.only(left: 2, bottom: 5),
-                                        child: Text('EMAIL SISWA', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.primary, letterSpacing: 0.4)),
-                                      ),
-                                      TextField(
-                                        controller: _emailCtrl,
-                                        keyboardType: TextInputType.emailAddress,
-                                        textInputAction: TextInputAction.next,
-                                        decoration: const InputDecoration(
-                                          prefixIcon: Icon(Icons.mail_outline_rounded, size: 19),
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24)),
+                                  child: AutofillGroup(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        AppTextField(
+                                          controller: _emailCtrl,
+                                          label: 'ALAMAT EMAIL',
+                                          requiredMark: true,
+                                          prefixIcon: Icons.mail_outline_rounded,
                                           hintText: 'siswa@griyasoft.id',
+                                          keyboardType: TextInputType.emailAddress,
+                                          autofillHints: const [AutofillHints.email, AutofillHints.username],
+                                          textInputAction: TextInputAction.next,
+                                          isValid: _emailCtrl.text.trim().contains('@') && _emailCtrl.text.trim().contains('.'),
+                                          onChanged: (_) => setState(() {}),
+                                          onSubmitted: (_) => _passFocus.requestFocus(),
                                         ),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      const Padding(
-                                        padding: EdgeInsets.only(left: 2, bottom: 5),
-                                        child: Text('KATA SANDI', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.primary, letterSpacing: 0.4)),
-                                      ),
-                                      TextField(
-                                        controller: _passCtrl,
-                                        obscureText: _obscure,
-                                        textInputAction: TextInputAction.done,
-                                        onSubmitted: (_) {
-                                          if (!_loading) _submit();
-                                        },
-                                        decoration: InputDecoration(
-                                          prefixIcon: const Icon(Icons.key_rounded, size: 19),
+                                        const SizedBox(height: 15),
+                                        AppTextField(
+                                          controller: _passCtrl,
+                                          focusNode: _passFocus,
+                                          label: 'KATA SANDI / PASSWORD',
+                                          requiredMark: true,
+                                          prefixIcon: Icons.key_rounded,
                                           hintText: 'Masukkan kata sandi',
-                                          suffixIcon: IconButton(
-                                            icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 19),
-                                            onPressed: () => setState(() => _obscure = !_obscure),
-                                          ),
+                                          isPassword: true,
+                                          autofillHints: const [AutofillHints.password],
+                                          textInputAction: TextInputAction.done,
+                                          onSubmitted: (_) {
+                                            if (!_loading) _submit();
+                                          },
                                         ),
-                                      ),
-                                      AnimatedSize(
-                                        duration: const Duration(milliseconds: 220),
-                                        curve: Curves.easeOutCubic,
-                                        child: _showServer
-                                            ? Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
-                                                children: [
-                                                  const SizedBox(height: 12),
-                                                  const Padding(
-                                                    padding: EdgeInsets.only(left: 2, bottom: 5),
-                                                    child: Text('SERVER API URL', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.4)),
-                                                  ),
-                                                  TextField(
+                                        AnimatedSize(
+                                          duration: const Duration(milliseconds: 220),
+                                          curve: Curves.easeOutCubic,
+                                          child: _showServer
+                                              ? Padding(
+                                                  padding: const EdgeInsets.only(top: 14),
+                                                  child: AppTextField(
                                                     controller: _urlCtrl,
-                                                    decoration: const InputDecoration(
-                                                      prefixIcon: Icon(Icons.link_rounded, size: 19),
-                                                      hintText: 'http://127.0.0.1:8000/api/v1',
-                                                    ),
+                                                    label: 'SERVER API URL',
+                                                    prefixIcon: Icons.link_rounded,
+                                                    hintText: 'http://127.0.0.1:8000/api/v1',
+                                                    keyboardType: TextInputType.url,
+                                                    textInputAction: TextInputAction.done,
                                                   ),
-                                                ],
-                                              )
-                                            : const SizedBox.shrink(),
-                                      ),
-                                    ],
+                                                )
+                                              : const SizedBox.shrink(),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(height: 14),

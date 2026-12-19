@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../core/update_checker.dart';
 import '../core/widgets.dart';
 import 'dashboard_screen.dart';
+import 'journal_screen.dart';
 import 'student_modules_screens.dart';
 
 /// Jet-Black Floating Pill Dock with Acid-Lime Active Pill + Electric-Blue Center Camera CTA.
@@ -130,29 +131,18 @@ class _MainShellState extends State<MainShell> {
           _pendingProfile = null;
         });
         if (showFeedback) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Selamat! Akun PKL kamu sudah disetujui (Approved).'),
-              backgroundColor: AppColors.emerald,
-            ),
-          );
+          AppTopToast.success(context, 'Selamat! Akun PKL kamu sudah disetujui (Approved).');
         }
       } else {
         final refreshed = await ApiService.instance.getPendingProfile();
         if (mounted) setState(() => _pendingProfile = refreshed ?? _pendingProfile);
         if (showFeedback && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Akun kamu masih menunggu approval Admin Griyasoft.'),
-            ),
-          );
+          AppTopToast.info(context, 'Akun kamu masih menunggu approval Admin Griyasoft.');
         }
       }
     } catch (e) {
       if (showFeedback && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose),
-        );
+        AppTopToast.error(context, e.toString());
       }
     } finally {
       if (mounted) setState(() => _checkingApproval = false);
@@ -172,11 +162,7 @@ class _MainShellState extends State<MainShell> {
   void _triggerCenterSelfie() {
     HapticFeedback.mediumImpact();
     if (_isPending) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Presensi belum dapat digunakan sampai akun kamu disetujui (Approved) Admin.'),
-        ),
-      );
+      AppTopToast.info(context, 'Presensi belum dapat digunakan sampai akun kamu disetujui (Approved) Admin.');
       return;
     }
     if (_index != 0) {
@@ -212,10 +198,10 @@ class _MainShellState extends State<MainShell> {
               onOpenSettings: () => _selectTab(3),
             ),
             _PendingLockedFeatureTab(
-              headerTitle: 'Keuangan & Tagihan',
-              assetPath: 'assets/characters/payments.svg',
-              featureLabel: 'Tagihan & Pembayaran',
-              description: 'Halaman keuangan & upload bukti bayar belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
+              headerTitle: 'Jurnal PKL',
+              assetPath: 'assets/characters/journal_notes.svg',
+              featureLabel: 'Jurnal & Logbook Harian',
+              description: 'Halaman jurnal kegiatan harian PKL belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
               checking: _checkingApproval,
               onRecheck: _recheckApproval,
               onOpenSettings: () => _selectTab(3),
@@ -239,7 +225,7 @@ class _MainShellState extends State<MainShell> {
           ]
         : [
             DashboardScreen(key: _dashboardKey, onSelectTab: _selectTab),
-            const PaymentsScreen(embeddedInTab: true),
+            const JournalScreen(asPushedPage: false),
             const ProjectsScreen(embeddedInTab: true),
             SettingsScreen(onSelectTab: _selectTab),
           ];
@@ -285,8 +271,8 @@ class _MainShellState extends State<MainShell> {
                       onTap: () => _selectTab(0),
                     ),
                     _DarkDockPill(
-                      label: 'Tagihan',
-                      icon: Icons.payments_outlined,
+                      label: 'Jurnal',
+                      icon: Icons.menu_book_rounded,
                       selected: _index == 1,
                       locked: _isPending,
                       onTap: () => _selectTab(1),
@@ -482,7 +468,7 @@ class _PendingHomeTab extends StatelessWidget {
                                   'STATUS: MENUNGGU APPROVAL',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: AppColors.lime, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+                                  style: TextStyle(color: AppColors.lime, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.1),
                                 ),
                               ),
                             ],
@@ -612,7 +598,6 @@ class _PendingLockedFeatureTab extends StatelessWidget {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(28),
-                border: Border.all(color: AppColors.hairline),
               ),
               child: Column(
                 children: [
@@ -639,7 +624,7 @@ class _PendingLockedFeatureTab extends StatelessWidget {
                       children: [
                         Icon(Icons.hourglass_top_rounded, size: 13, color: AppColors.amber),
                         SizedBox(width: 5),
-                        Text('MENUNGGU APPROVAL ADMIN', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.amber, letterSpacing: 0.3)),
+                        Text('MENUNGGU APPROVAL ADMIN', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.amber, letterSpacing: 0.1)),
                       ],
                     ),
                   ),

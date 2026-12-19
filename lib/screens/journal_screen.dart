@@ -38,11 +38,40 @@ class _JournalScreenState extends State<JournalScreen> {
     }
   }
 
-  Future<void> _openCreateForm() async {
-    final created = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const _JournalFormPage()),
+  Future<void> _openCreateForm({Map<String, dynamic>? initial}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => _JournalFormPage(initialJournal: initial)),
     );
-    if (created == true) _loadJournals();
+    if (saved == true) _loadJournals(showFullLoader: false);
+  }
+
+  Future<void> _deleteJournal(Map<String, dynamic> entry) async {
+    final id = ApiService.asInt(entry['id']);
+    if (id <= 0) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Jurnal?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text('Jurnal "${entry['title'] ?? '-'}" akan dihapus permanen.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.rose),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final res = await ApiService.instance.deleteJournal(id);
+      if (!mounted) return;
+      AppTopToast.success(context, res['message']?.toString() ?? 'Jurnal dihapus.');
+      _loadJournals(showFullLoader: false);
+    } catch (e) {
+      if (mounted) AppTopToast.error(context, e.toString());
+    }
   }
 
   @override
@@ -118,7 +147,7 @@ class _JournalScreenState extends State<JournalScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text('$approvedCount Disetujui', style: const TextStyle(fontSize: 17.5, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3)),
-                                      Text('$pendingCount Menunggu review mentor', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.charcoal.withValues(alpha: 0.78))),
+                                      Text('$pendingCount Menunggu review mentor', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.charcoal)),
                                     ],
                                   ),
                                 ),
@@ -158,7 +187,14 @@ class _JournalScreenState extends State<JournalScreen> {
                           : Column(
                               children: [
                                 for (var i = 0; i < _journals.length; i++) ...[
-                                  _JournalCard(entry: ApiService.asMap(_journals[i]) ?? const <String, dynamic>{}),
+                                  Builder(builder: (_) {
+                                    final entry = ApiService.asMap(_journals[i]) ?? const <String, dynamic>{};
+                                    return _JournalCard(
+                                      entry: entry,
+                                      onEdit: () => _openCreateForm(initial: entry),
+                                      onDelete: () => _deleteJournal(entry),
+                                    );
+                                  }),
                                   if (i < _journals.length - 1) const SizedBox(height: 12),
                                 ],
                               ],
@@ -173,8 +209,14 @@ class _JournalScreenState extends State<JournalScreen> {
 }
 
 class _JournalCard extends StatelessWidget {
-  const _JournalCard({required this.entry});
+  const _JournalCard({
+    required this.entry,
+    this.onEdit,
+    this.onDelete,
+  });
   final Map<String, dynamic> entry;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
 
   String _fmtDateBadge(String? raw) {
     final dt = DateTime.tryParse(raw ?? '');
@@ -198,7 +240,6 @@ class _JournalCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: AppColors.hairline),
         boxShadow: AppShadows.softCard,
       ),
       child: Column(
@@ -242,6 +283,20 @@ class _JournalCard extends StatelessWidget {
                   ],
                 ),
               ),
+              if (!approved && onEdit != null) ...[
+                const SizedBox(width: 2),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.edit_outlined, size: 17, color: AppColors.primary),
+                  onPressed: onEdit,
+                ),
+              ],
+              if (!approved && onDelete != null)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.delete_outline_rounded, size: 17, color: AppColors.rose),
+                  onPressed: onDelete,
+                ),
             ],
           ),
           const SizedBox(height: 10),
@@ -265,7 +320,7 @@ class _JournalCard extends StatelessWidget {
             const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.all(11),
-              decoration: BoxDecoration(color: AppColors.surfaceInput, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.hairline)),
+              decoration: BoxDecoration(color: AppColors.surfaceInput, borderRadius: BorderRadius.circular(14)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -297,7 +352,8 @@ class _JournalCard extends StatelessWidget {
 }
 
 class _JournalFormPage extends StatefulWidget {
-  const _JournalFormPage();
+  const _JournalFormPage({this.initialJournal});
+  final Map<String, dynamic>? initialJournal;
 
   @override
   State<_JournalFormPage> createState() => _JournalFormPageState();
@@ -308,10 +364,29 @@ class _JournalFormPageState extends State<_JournalFormPage> {
   final _activityCtrl = TextEditingController();
   final _obstaclesCtrl = TextEditingController();
   final _progressCtrl = TextEditingController();
+  final _activityFocus = FocusNode();
+  final _obstaclesFocus = FocusNode();
+  final _progressFocus = FocusNode();
   DateTime _date = DateTime.now();
   XFile? _photo;
   Uint8List? _photoBytes;
   bool _submitting = false;
+
+  bool get _isEdit => widget.initialJournal != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final init = widget.initialJournal;
+    if (init != null) {
+      _titleCtrl.text = init['title']?.toString() ?? '';
+      _activityCtrl.text = init['activity']?.toString() ?? '';
+      _obstaclesCtrl.text = init['obstacles']?.toString() ?? '';
+      _progressCtrl.text = init['progress']?.toString() ?? '';
+      final parsed = DateTime.tryParse(init['date']?.toString() ?? '');
+      if (parsed != null) _date = parsed;
+    }
+  }
 
   @override
   void dispose() {
@@ -319,6 +394,9 @@ class _JournalFormPageState extends State<_JournalFormPage> {
     _activityCtrl.dispose();
     _obstaclesCtrl.dispose();
     _progressCtrl.dispose();
+    _activityFocus.dispose();
+    _obstaclesFocus.dispose();
+    _progressFocus.dispose();
     super.dispose();
   }
 
@@ -326,24 +404,34 @@ class _JournalFormPageState extends State<_JournalFormPage> {
 
   Future<void> _submit() async {
     if (_activityCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Laporan kegiatan hari ini wajib diisi.')));
+      AppTopToast.error(context, 'Laporan kegiatan hari ini wajib diisi.');
       return;
     }
     setState(() => _submitting = true);
     try {
-      await ApiService.instance.submitJournal(
-        title: _titleCtrl.text.trim(),
-        activity: _activityCtrl.text.trim(),
-        obstacles: _obstaclesCtrl.text.trim(),
-        progress: _progressCtrl.text.trim(),
-        date: _fmtDate(_date),
-        photo: _photo,
-      );
+      final res = _isEdit
+          ? await ApiService.instance.updateJournal(
+              id: ApiService.asInt(widget.initialJournal!['id']),
+              title: _titleCtrl.text.trim(),
+              activity: _activityCtrl.text.trim(),
+              obstacles: _obstaclesCtrl.text.trim(),
+              progress: _progressCtrl.text.trim(),
+              date: _fmtDate(_date),
+              photo: _photo,
+            )
+          : await ApiService.instance.submitJournal(
+              title: _titleCtrl.text.trim(),
+              activity: _activityCtrl.text.trim(),
+              obstacles: _obstaclesCtrl.text.trim(),
+              progress: _progressCtrl.text.trim(),
+              date: _fmtDate(_date),
+              photo: _photo,
+            );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Jurnal tersimpan & terkirim!'), backgroundColor: AppColors.emerald));
+      AppTopToast.success(context, res['message']?.toString() ?? 'Jurnal tersimpan & terkirim!');
       Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
+      if (mounted) AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -352,7 +440,7 @@ class _JournalFormPageState extends State<_JournalFormPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Isi Jurnal Baru')),
+      appBar: AppBar(title: Text(_isEdit ? 'Edit Jurnal PKL' : 'Isi Jurnal Baru')),
       body: MobileMaxWidth(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -361,7 +449,6 @@ class _JournalFormPageState extends State<_JournalFormPage> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: AppColors.hairline),
                 boxShadow: AppShadows.softCard,
               ),
               child: Column(
@@ -395,79 +482,62 @@ class _JournalFormPageState extends State<_JournalFormPage> {
                   ),
                   const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Divider(height: 1)),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('JUDUL KEGIATAN (OPSIONAL)', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
-                        TextField(
-                          controller: _titleCtrl,
-                          decoration: const InputDecoration(hintText: 'Misal: Slicing Dashboard Admin', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false, contentPadding: EdgeInsets.symmetric(vertical: 8)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Divider(height: 1)),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('LAPORAN KEGIATAN HARI INI *', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                        TextField(
-                          controller: _activityCtrl,
-                          maxLines: 5,
-                          minLines: 4,
-                          decoration: const InputDecoration(hintText: 'Jelaskan apa saja yang Anda kerjakan, pelajari, atau selesaikan hari ini...', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false, contentPadding: EdgeInsets.symmetric(vertical: 8)),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Divider(height: 1)),
-                  Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('KENDALA (OPSIONAL)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: _obstaclesCtrl,
-                                maxLines: 2,
-                                decoration: InputDecoration(
-                                  hintText: '-',
-                                  filled: true,
-                                  fillColor: AppColors.surfaceInput,
-                                  contentPadding: const EdgeInsets.all(10),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: AppColors.hairline)),
-                                ),
-                              ),
-                            ],
-                          ),
+                        AppTextField(
+                          controller: _titleCtrl,
+                          label: 'JUDUL KEGIATAN',
+                          prefixIcon: Icons.title_rounded,
+                          hintText: 'Contoh: Implementasi API Absensi (opsional)',
+                          textCapitalization: TextCapitalization.sentences,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => _activityFocus.requestFocus(),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('PROGRESS (OPSIONAL)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
-                              const SizedBox(height: 6),
-                              TextField(
-                                controller: _progressCtrl,
-                                maxLines: 2,
-                                decoration: InputDecoration(
-                                  hintText: '-',
-                                  filled: true,
-                                  fillColor: AppColors.surfaceInput,
-                                  contentPadding: const EdgeInsets.all(10),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: AppColors.hairline)),
-                                ),
+                        const SizedBox(height: 15),
+                        AppTextField(
+                          controller: _activityCtrl,
+                          focusNode: _activityFocus,
+                          label: 'KEGIATAN HARI INI',
+                          requiredMark: true,
+                          prefixIcon: Icons.edit_note_rounded,
+                          hintText: 'Ceritakan aktivitas yang dikerjakan hari ini...',
+                          textCapitalization: TextCapitalization.sentences,
+                          minLines: 3,
+                          maxLines: 5,
+                          showCounter: true,
+                        ),
+                        const SizedBox(height: 15),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: AppTextField(
+                                controller: _obstaclesCtrl,
+                                focusNode: _obstaclesFocus,
+                                label: 'KENDALA',
+                                hintText: 'Opsional',
+                                textCapitalization: TextCapitalization.sentences,
+                                minLines: 2,
+                                maxLines: 3,
+                                showClearButton: false,
                               ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: AppTextField(
+                                controller: _progressCtrl,
+                                focusNode: _progressFocus,
+                                label: 'PROGRESS',
+                                hintText: 'Opsional',
+                                textCapitalization: TextCapitalization.sentences,
+                                minLines: 2,
+                                maxLines: 3,
+                                showClearButton: false,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -490,9 +560,7 @@ class _JournalFormPageState extends State<_JournalFormPage> {
                   }
                 } catch (_) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Gagal memilih foto dari galeri.')),
-                    );
+                    AppTopToast.error(context, 'Gagal memilih foto dari galeri.');
                   }
                 }
               },
@@ -501,7 +569,6 @@ class _JournalFormPageState extends State<_JournalFormPage> {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: _photoBytes != null ? AppColors.primary : AppColors.hairline),
                   boxShadow: AppShadows.softCard,
                 ),
                 child: Row(
@@ -519,20 +586,11 @@ class _JournalFormPageState extends State<_JournalFormPage> {
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _photo == null ? 'Lampiran Foto (Opsional)' : _photo!.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                          ),
-                          Text(
-                            _photo == null ? 'Tambahkan dokumentasi kegiatan' : 'Tap untuk ganti foto',
-                            style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
-                          ),
-                        ],
+                      child: Text(
+                        _photo == null ? 'Foto (Opsional)' : _photo!.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                       ),
                     ),
                     if (_photo != null)
@@ -551,39 +609,10 @@ class _JournalFormPageState extends State<_JournalFormPage> {
             ),
             const SizedBox(height: 16),
             AppPrimaryPillButton(
-              label: _submitting ? 'Menyimpan...' : 'Simpan & Kirim Jurnal',
+              label: _submitting ? 'Menyimpan...' : 'Kirim Jurnal',
               icon: Icons.send_rounded,
               loading: _submitting,
               onTap: _submit,
-            ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: AppColors.amberSoft,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppColors.amber.withValues(alpha: 0.3)),
-              ),
-              child: const Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.info_outline_rounded, color: AppColors.amber, size: 20),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Penting Diperhatikan', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
-                        SizedBox(height: 2),
-                        Text(
-                          'Jurnal harian sangat penting untuk penilaian akhir Anda. Pastikan Anda mengisinya setiap hari setelah selesai bekerja.',
-                          style: TextStyle(fontSize: 11.5, color: Color(0xFF92400E), height: 1.4),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
             ),
           ],
         ),

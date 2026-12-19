@@ -36,7 +36,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
         _items = ApiService.asList(res['data']);
       });
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -283,8 +283,31 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                               final (icon, fg, bg) = _statusVisual(status);
                               final inTime = item['check_in_time']?.toString();
                               final outTime = item['check_out_time']?.toString();
-                              final photoUrl = item['check_in_photo_url']?.toString();
+                              final inPhotoUrl = (item['check_in_photo_url']?.toString() ?? '').trim();
+                              final outPhotoUrl = (item['check_out_photo_url']?.toString() ?? '').trim();
+                              final primaryPhotoUrl = inPhotoUrl.isNotEmpty ? inPhotoUrl : outPhotoUrl;
                               final isLeave = status == 'IZIN' || status == 'SAKIT';
+
+                              Widget faceThumb() {
+                                if (isLeave) {
+                                  return Container(
+                                    width: 46,
+                                    height: 46,
+                                    color: bg,
+                                    child: Icon(icon, size: 20, color: fg),
+                                  );
+                                }
+                                if (primaryPhotoUrl.isNotEmpty) {
+                                  return Image.network(
+                                    primaryPhotoUrl,
+                                    width: 46,
+                                    height: 46,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => const UserAvatarView(size: 46, borderWidth: 0),
+                                  );
+                                }
+                                return const UserAvatarView(size: 46, borderWidth: 0);
+                              }
 
                               return BouncyTap(
                                 onTap: () => _openDetail(item),
@@ -293,16 +316,34 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                                   child: Row(
                                     children: [
-                                      ClipRRect(
-                                        borderRadius: BorderRadius.circular(13),
-                                        child: Container(
-                                          width: 46,
-                                          height: 46,
-                                          color: bg,
-                                          child: photoUrl != null
-                                              ? Image.network(photoUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => Icon(icon, size: 20, color: fg))
-                                              : Icon(icon, size: 20, color: fg),
-                                        ),
+                                      Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(14),
+                                            child: SizedBox(width: 46, height: 46, child: faceThumb()),
+                                          ),
+                                          if (inPhotoUrl.isNotEmpty && outPhotoUrl.isNotEmpty)
+                                            Positioned(
+                                              right: -5,
+                                              bottom: -4,
+                                              child: ClipOval(
+                                                child: Container(
+                                                  width: 22,
+                                                  height: 22,
+                                                  color: Colors.white,
+                                                  padding: const EdgeInsets.all(1.5),
+                                                  child: ClipOval(
+                                                    child: Image.network(
+                                                      outPhotoUrl,
+                                                      fit: BoxFit.cover,
+                                                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                       const SizedBox(width: 12),
                                       Expanded(

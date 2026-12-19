@@ -25,8 +25,8 @@ abstract final class AppColors {
 
   static const Color yellow = Color(0xFFC8FF3E);
   static const Color primaryBarMuted = Color(0xFF8AC0FF);
-  static const Color textPrimary = Color(0xFF121316);
-  static const Color textMuted = Color(0xFF637085);
+  static const Color textPrimary = Color(0xFF0F172A);
+  static const Color textMuted = Color(0xFF475569);
 
   // Semantic Status Tokens
   static const Color emerald = Color(0xFF059669);
@@ -93,11 +93,22 @@ ThemeData buildGriyasoftTheme() {
         bodyColor: AppColors.textPrimary,
         displayColor: AppColors.textPrimary,
       );
+  final textTheme = baseText.copyWith(
+    headlineLarge: baseText.headlineLarge?.copyWith(fontSize: 28, fontWeight: FontWeight.w800, height: 1.2, letterSpacing: -0.6),
+    headlineMedium: baseText.headlineMedium?.copyWith(fontSize: 23, fontWeight: FontWeight.w800, height: 1.25, letterSpacing: -0.4),
+    titleLarge: baseText.titleLarge?.copyWith(fontSize: 18, fontWeight: FontWeight.w800, height: 1.3, letterSpacing: -0.3),
+    titleMedium: baseText.titleMedium?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700, height: 1.35, letterSpacing: -0.2),
+    bodyLarge: baseText.bodyLarge?.copyWith(fontSize: 14.5, fontWeight: FontWeight.w500, height: 1.45, color: AppColors.textPrimary),
+    bodyMedium: baseText.bodyMedium?.copyWith(fontSize: 13.5, fontWeight: FontWeight.w500, height: 1.45, color: AppColors.textPrimary),
+    bodySmall: baseText.bodySmall?.copyWith(fontSize: 12, fontWeight: FontWeight.w500, height: 1.4, color: AppColors.textMuted),
+    labelLarge: baseText.labelLarge?.copyWith(fontSize: 14, fontWeight: FontWeight.w700, height: 1.2, letterSpacing: -0.1),
+  );
 
   return ThemeData(
     useMaterial3: true,
     brightness: Brightness.light,
     colorScheme: colorScheme,
+    textTheme: textTheme,
     scaffoldBackgroundColor: AppColors.canvas,
     dividerColor: AppColors.hairline,
     hoverColor: AppColors.surfaceSoft,
@@ -110,7 +121,6 @@ ThemeData buildGriyasoftTheme() {
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: AppColors.hairline),
       ),
       textStyle: const TextStyle(color: AppColors.charcoal, fontSize: 13.5, fontWeight: FontWeight.w600),
     ),
@@ -122,7 +132,6 @@ ThemeData buildGriyasoftTheme() {
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: AppColors.hairline),
           ),
         ),
       ),
@@ -135,7 +144,6 @@ ThemeData buildGriyasoftTheme() {
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: AppColors.hairline),
           ),
         ),
       ),
@@ -162,29 +170,53 @@ ThemeData buildGriyasoftTheme() {
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppSpacing.radiusLg),
-        side: const BorderSide(color: AppColors.hairline),
       ),
+    ),
+    textSelectionTheme: const TextSelectionThemeData(
+      cursorColor: AppColors.primary,
+      selectionColor: AppColors.surfaceSoft,
+      selectionHandleColor: AppColors.primary,
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: AppColors.surfaceInput,
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md + 2),
-      prefixIconColor: AppColors.textMuted,
-      suffixIconColor: AppColors.textMuted,
+      fillColor: WidgetStateColor.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) return AppColors.surface;
+        if (states.contains(WidgetState.error)) return AppColors.roseSoft;
+        return AppColors.surfaceInput;
+      }),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      prefixIconColor: WidgetStateColor.resolveWith((states) {
+        if (states.contains(WidgetState.error)) return AppColors.rose;
+        if (states.contains(WidgetState.focused)) return AppColors.primary;
+        return AppColors.textMuted;
+      }),
+      suffixIconColor: WidgetStateColor.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) return AppColors.primary;
+        return AppColors.textMuted;
+      }),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: AppColors.hairline),
+        borderRadius: BorderRadius.circular(18),
+        borderSide: const BorderSide(color: AppColors.hairline, width: 1.2),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: AppColors.hairline),
+        borderRadius: BorderRadius.circular(18),
+        borderSide: const BorderSide(color: AppColors.hairline, width: 1.2),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(color: AppColors.primary, width: 1.7),
+        borderRadius: BorderRadius.circular(18),
+        borderSide: const BorderSide(color: AppColors.primary, width: 2.0),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: const BorderSide(color: AppColors.rose, width: 1.5),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(18),
+        borderSide: const BorderSide(color: AppColors.rose, width: 2.0),
       ),
       hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 13.5, fontWeight: FontWeight.w500),
-      labelStyle: const TextStyle(color: AppColors.textMuted, fontSize: 13.5),
+      labelStyle: const TextStyle(color: AppColors.textMuted, fontSize: 13.5, fontWeight: FontWeight.w600),
+      floatingLabelStyle: const TextStyle(color: AppColors.primary, fontSize: 12.5, fontWeight: FontWeight.w800),
     ),
     datePickerTheme: DatePickerThemeData(
       backgroundColor: AppColors.surface,
@@ -206,9 +238,10 @@ ThemeData buildGriyasoftTheme() {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         elevation: 0,
+        backgroundColor: AppColors.surfaceSoft,
         foregroundColor: AppColors.textPrimary,
         minimumSize: const Size(AppSpacing.minTouchTarget, AppSpacing.minTouchTarget),
-        side: const BorderSide(color: AppColors.hairline),
+        side: BorderSide.none,
         shape: const StadiumBorder(),
         textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
       ),
@@ -225,5 +258,43 @@ ThemeData buildGriyasoftTheme() {
       contentTextStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: _GriyasoftPageTransitionsBuilder(),
+        TargetPlatform.iOS: _GriyasoftPageTransitionsBuilder(),
+        TargetPlatform.windows: _GriyasoftPageTransitionsBuilder(),
+        TargetPlatform.macOS: _GriyasoftPageTransitionsBuilder(),
+        TargetPlatform.linux: _GriyasoftPageTransitionsBuilder(),
+      },
+    ),
   );
+}
+
+class _GriyasoftPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _GriyasoftPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0.05, 0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      ),
+    );
+  }
 }

@@ -83,6 +83,8 @@ class UpdateChecker {
     return false;
   }
 
+  Future<bool> openExternalUrl(String url) => _openExternalUrl(url);
+
   Future<bool> _openExternalUrl(String url) async {
     if (!isAndroidDevice) return false;
     try {
@@ -99,9 +101,7 @@ class UpdateChecker {
 
     if (!isAndroidDevice) {
       if (!silent && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Cek update APK hanya tersedia di aplikasi Android.')),
-        );
+        AppTopToast.info(context, 'Cek update APK hanya tersedia di aplikasi Android.');
       }
       return;
     }
@@ -109,9 +109,7 @@ class UpdateChecker {
     final versionUrl = _envVersionUrl.trim();
     if (versionUrl.isEmpty) {
       if (!silent && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('URL update belum diatur. Gunakan APK hasil build GitHub Actions.')),
-        );
+        AppTopToast.info(context, 'URL update belum diatur. Gunakan APK hasil build GitHub Actions.');
       }
       return;
     }
@@ -133,9 +131,7 @@ class UpdateChecker {
 
       if (res.statusCode < 200 || res.statusCode >= 300) {
         if (!silent && context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Gagal mengecek update (HTTP ${res.statusCode}).')),
-          );
+          AppTopToast.error(context, 'Gagal mengecek update (HTTP ${res.statusCode}).');
         }
         return;
       }
@@ -160,12 +156,7 @@ class UpdateChecker {
       if (!context.mounted) return;
       if (!hasUpdate) {
         if (!silent) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Aplikasi sudah versi terbaru (${local.displayLabel}).'),
-              backgroundColor: AppColors.emerald,
-            ),
-          );
+          AppTopToast.success(context, 'Aplikasi sudah versi terbaru (${local.displayLabel}).');
         }
         return;
       }
@@ -181,9 +172,7 @@ class UpdateChecker {
       );
     } catch (_) {
       if (!silent && context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Tidak dapat terhubung ke server update. Periksa koneksi internet.')),
-        );
+        AppTopToast.error(context, 'Tidak dapat terhubung ke server update. Periksa koneksi internet.');
       }
     } finally {
       _checking = false;
@@ -274,7 +263,6 @@ class UpdateChecker {
                     decoration: BoxDecoration(
                       color: AppColors.surfaceInput,
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: AppColors.hairline),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -285,7 +273,7 @@ class UpdateChecker {
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
                             color: AppColors.textMuted,
-                            letterSpacing: 0.4,
+                            letterSpacing: 0.1,
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -316,9 +304,7 @@ class UpdateChecker {
                       if (!opened && context.mounted) {
                         await Clipboard.setData(ClipboardData(text: downloadUrl));
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Browser tidak terbuka otomatis. Link APK sudah disalin!')),
-                          );
+                          AppTopToast.info(context, 'Browser tidak terbuka otomatis. Link APK sudah disalin!');
                         }
                       }
                     },
@@ -331,9 +317,7 @@ class UpdateChecker {
                           onTap: () async {
                             await Clipboard.setData(ClipboardData(text: downloadUrl));
                             if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('Link download APK disalin.')),
-                              );
+                              AppTopToast.success(context, 'Link download APK disalin.');
                             }
                           },
                           child: Container(

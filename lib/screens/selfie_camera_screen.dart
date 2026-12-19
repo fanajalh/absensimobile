@@ -39,6 +39,9 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
   bool _capturing = false;
   bool _cameraUnavailable = false;
   String? _unavailableReason;
+  bool _noMirror = true;
+  FlashMode _flashMode = FlashMode.off;
+  bool _screenFlashActive = false;
 
   XFile? _capturedFile;
   Uint8List? _capturedBytes;
@@ -96,6 +99,9 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
         imageFormatGroup: ImageFormatGroup.jpeg,
       );
       await ctrl.initialize().timeout(const Duration(seconds: 8));
+      try {
+        await ctrl.setFlashMode(_flashMode);
+      } catch (_) {}
       if (!mounted) {
         await ctrl.dispose();
         return;
@@ -114,8 +120,8 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
           _initializing = false;
           _cameraUnavailable = true;
           _unavailableReason = isInsecureHttpWeb
-              ? 'Browser HP memblokir kamera di alamat HTTP (${Uri.base.host}). Pakai HTTPS / tunnel agar kamera HP aktif'
-              : 'Kamera diblokir atau tidak tersedia di perangkat ini';
+              ? 'Kamera diblokir di HTTP (${Uri.base.host}).\nPakai HTTPS agar kamera aktif, atau tekan tombol kamera untuk tes.'
+              : 'Kamera tidak tersedia di perangkat ini.\nTekan tombol kamera di bawah untuk tes.';
         });
       }
     }
@@ -128,6 +134,45 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
     await _initCamera(preferredIndex: next);
   }
 
+  Future<void> _cycleFlash() async {
+    if (_initializing || _capturing) return;
+    HapticFeedback.selectionClick();
+    final next = switch (_flashMode) {
+      FlashMode.off => FlashMode.auto,
+      FlashMode.auto => FlashMode.always,
+      _ => FlashMode.off,
+    };
+    setState(() => _flashMode = next);
+    try {
+      await _controller?.setFlashMode(next);
+    } catch (_) {
+      // Front camera without LED flash will use screen flash when FlashMode.always
+    }
+  }
+
+  void _toggleNoMirror() {
+    if (_initializing || _capturing) return;
+    HapticFeedback.selectionClick();
+    setState(() => _noMirror = !_noMirror);
+  }
+
+  Future<Uint8List> _flipBytesHorizontal(Uint8List bytes) async {
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    final src = frame.image;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.translate(src.width.toDouble(), 0);
+    canvas.scale(-1, 1);
+    canvas.drawImage(src, Offset.zero, Paint());
+    final picture = recorder.endRecording();
+    final flipped = await picture.toImage(src.width, src.height);
+    final data = await flipped.toByteData(format: ui.ImageByteFormat.png);
+    src.dispose();
+    flipped.dispose();
+    return data?.buffer.asUint8List() ?? bytes;
+  }
+
   Future<void> _capture() async {
     if (_capturing || _initializing) return;
     HapticFeedback.mediumImpact();
@@ -135,11 +180,32 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
 
     try {
       if (_controller != null && _controller!.value.isInitialized) {
+        final isFront = _cameras.isNotEmpty &&
+            _cameraIdx < _cameras.length &&
+            _cameras[_cameraIdx].lensDirection == CameraLensDirection.front;
+        if (_flashMode == FlashMode.always && isFront) {
+          if (mounted) setState(() => _screenFlashActive = true);
+          await Future.delayed(const Duration(milliseconds: 160));
+        }
+
         final file = await _controller!.takePicture();
-        final bytes = await file.readAsBytes();
+        if (_screenFlashActive && mounted) {
+          setState(() => _screenFlashActive = false);
+        }
+
+        var bytes = await file.readAsBytes();
+        var resultFile = file;
+        if (!_noMirror && isFront) {
+          bytes = await _flipBytesHorizontal(bytes);
+          resultFile = XFile.fromData(
+            bytes,
+            name: 'selfie_${DateTime.now().millisecondsSinceEpoch}.png',
+            mimeType: 'image/png',
+          );
+        }
         if (!mounted) return;
         setState(() {
-          _capturedFile = file;
+          _capturedFile = resultFile;
           _capturedBytes = bytes;
         });
       } else {
@@ -165,12 +231,15 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
       }
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Gagal mengambil foto kamera. Coba ulangi.')),
-        );
+        AppTopToast.error(context, 'Gagal mengambil foto kamera. Coba ulangi.');
       }
     } finally {
-      if (mounted) setState(() => _capturing = false);
+      if (mounted) {
+        setState(() {
+          _capturing = false;
+          _screenFlashActive = false;
+        });
+      }
     }
   }
 
@@ -279,7 +348,7 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                           color: AppColors.lime,
                           fontSize: 9.5,
                           fontWeight: FontWeight.w800,
-                          letterSpacing: 0.4,
+                          letterSpacing: 0.1,
                         ),
                       ),
                     ),
@@ -296,6 +365,7 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                     Expanded(
                       child: Container(
                         width: double.infinity,
+                        padding: const EdgeInsets.all(2.5),
                         decoration: BoxDecoration(
                           color: AppColors.charcoalSoft,
                           borderRadius: BorderRadius.circular(32),
@@ -304,10 +374,11 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                             width: 2.5,
                           ),
                         ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(29.5),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
                             if (hasPreview)
                               Image.memory(
                                 _capturedBytes!,
@@ -336,16 +407,13 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                             else
                               _buildTestingViewfinder(),
 
-                            // Face Oval Frame Overlay (styled Acid-Lime guide)
-                            if (!_initializing && !hasPreview && !_cameraUnavailable)
+                            if (_screenFlashActive)
                               IgnorePointer(
-                                child: CustomPaint(
-                                  painter: _FaceFramePainter(),
-                                ),
+                                child: Container(color: Colors.white.withValues(alpha: 0.92)),
                               ),
 
-                            // Bottom Guide Pill Inside Viewfinder
-                            if (!_initializing)
+                            // Bottom Guide Pill Inside Viewfinder (only on preview or testing fallback)
+                            if (!_initializing && (hasPreview || _cameraUnavailable))
                               Positioned(
                                 left: 16,
                                 right: 16,
@@ -365,11 +433,7 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
-                                          hasPreview
-                                              ? Icons.check_circle_rounded
-                                              : (_cameraUnavailable
-                                                  ? Icons.science_rounded
-                                                  : Icons.face_retouching_natural_rounded),
+                                          hasPreview ? Icons.check_circle_rounded : Icons.science_rounded,
                                           size: 15,
                                           color: AppColors.lime,
                                         ),
@@ -377,10 +441,8 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                                         Flexible(
                                           child: Text(
                                             hasPreview
-                                                ? 'Foto wajah siap digunakan'
-                                                : (_cameraUnavailable
-                                                    ? 'Mode Testing · Tanpa upload file'
-                                                    : 'Posisikan wajah di dalam bingkai'),
+                                                ? 'Foto siap digunakan'
+                                                : 'Mode Testing · Tanpa upload file',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: const TextStyle(
@@ -395,7 +457,8 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                                   ),
                                 ),
                               ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -482,37 +545,62 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                           ),
                         ),
                         const SizedBox(height: 12),
-                        BouncyTap(
-                          onTap: (_initializing || _capturing) ? null : _capture,
-                          scaleDown: 0.92,
-                          child: Container(
-                            width: 74,
-                            height: 74,
-                            padding: const EdgeInsets.all(5),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              border: Border.all(color: AppColors.lime, width: 3.2),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: [
+                            _CameraControlChip(
+                              icon: switch (_flashMode) {
+                                FlashMode.auto => Icons.flash_auto_rounded,
+                                FlashMode.always => Icons.flash_on_rounded,
+                                _ => Icons.flash_off_rounded,
+                              },
+                              label: switch (_flashMode) {
+                                FlashMode.auto => 'Auto',
+                                FlashMode.always => 'Flash On',
+                                _ => 'Flash Off',
+                              },
+                              active: _flashMode != FlashMode.off,
+                              onTap: _cycleFlash,
                             ),
-                            child: Container(
-                              decoration: const BoxDecoration(
-                                color: AppColors.lime,
-                                shape: BoxShape.circle,
+                            BouncyTap(
+                              onTap: (_initializing || _capturing) ? null : _capture,
+                              scaleDown: 0.92,
+                              child: Container(
+                                width: 74,
+                                height: 74,
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: AppColors.lime, width: 3.2),
+                                ),
+                                child: Container(
+                                  decoration: const BoxDecoration(
+                                    color: AppColors.lime,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: _capturing
+                                      ? const Padding(
+                                          padding: EdgeInsets.all(18),
+                                          child: CircularProgressIndicator(
+                                            color: AppColors.charcoal,
+                                            strokeWidth: 2.8,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.camera_alt_rounded,
+                                          color: AppColors.charcoal,
+                                          size: 30,
+                                        ),
+                                ),
                               ),
-                              child: _capturing
-                                  ? const Padding(
-                                      padding: EdgeInsets.all(18),
-                                      child: CircularProgressIndicator(
-                                        color: AppColors.charcoal,
-                                        strokeWidth: 2.8,
-                                      ),
-                                    )
-                                  : const Icon(
-                                      Icons.camera_alt_rounded,
-                                      color: AppColors.charcoal,
-                                      size: 30,
-                                    ),
                             ),
-                          ),
+                            _CameraControlChip(
+                              icon: Icons.flip_rounded,
+                              label: _noMirror ? 'No Mirror' : 'Mirror',
+                              active: _noMirror,
+                              onTap: _toggleNoMirror,
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -538,7 +626,7 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
         child: CameraPreview(ctrl),
       ),
     );
-    if (isFront) {
+    if (isFront && !_noMirror) {
       preview = Transform.flip(flipX: true, child: preview);
     }
     return preview;
@@ -583,20 +671,30 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
                   color: AppColors.lime,
                   fontSize: 11.5,
                   fontWeight: FontWeight.w900,
-                  letterSpacing: 0.4,
+                  letterSpacing: 0.1,
                 ),
               ),
             ),
             if (_unavailableReason != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                '$_unavailableReason.\nTekan tombol kamera di bawah untuk tes foto langsung.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Color(0xFFDCEBFF),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  height: 1.4,
+              const SizedBox(height: 14),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 280),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryChip.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    _unavailableReason!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFE6F0FF),
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      height: 1.45,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -607,44 +705,55 @@ class _SelfieCameraScreenState extends State<SelfieCameraScreen> {
   }
 }
 
-class _FaceFramePainter extends CustomPainter {
+class _CameraControlChip extends StatelessWidget {
+  const _CameraControlChip({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
   @override
-  void paint(Canvas canvas, Size size) {
-    final ovalWidth = size.width * 0.66;
-    final ovalHeight = (ovalWidth * 1.24).clamp(180.0, size.height * 0.68);
-    final ovalRect = Rect.fromCenter(
-      center: Offset(size.width / 2, size.height * 0.46),
-      width: ovalWidth,
-      height: ovalHeight,
-    );
-
-    final bgPath = Path()..addRect(Offset.zero & size);
-    final holePath = Path()..addOval(ovalRect);
-    final scrimPath = Path.combine(PathOperation.difference, bgPath, holePath);
-
-    canvas.drawPath(
-      scrimPath,
-      Paint()..color = const Color(0x66121316),
-    );
-
-    canvas.drawOval(
-      ovalRect,
-      Paint()
-        ..color = AppColors.lime
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.2,
-    );
-
-    final innerRect = ovalRect.deflate(8);
-    canvas.drawOval(
-      innerRect,
-      Paint()
-        ..color = AppColors.primaryTrack
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
+  Widget build(BuildContext context) {
+    return BouncyTap(
+      onTap: onTap,
+      child: Container(
+        width: 82,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: active ? AppColors.lime : AppColors.charcoalSoft,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: active ? AppColors.lime : const Color(0xFF3A3F4B),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 20,
+              color: active ? AppColors.charcoal : Colors.white,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: active ? AppColors.charcoal : Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

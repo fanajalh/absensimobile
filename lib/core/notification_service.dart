@@ -1,0 +1,174 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:timezone/data/latest_all.dart' as tz;
+import 'package:timezone/timezone.dart' as tz;
+
+import 'api_service.dart';
+
+class NotificationService {
+  NotificationService._();
+  static final NotificationService instance = NotificationService._();
+
+  static const _channelId = 'griyasoft_pkl_main';
+  static const _channelName = 'Griyasoft PKL Notifikasi';
+  static const _channelDesc = 'Pengingat absen & status verifikasi jurnal/pembayaran';
+  static const _lastNotifKey = 'gs_last_seen_notif_id';
+
+  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  bool _initialized = false;
+
+  bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> init() async {
+    if (_initialized || kIsWeb) return;
+    _initialized = true;
+    try {
+      tz.initializeTimeZones();
+      tz.setLocalLocation(tz.getLocation('Asia/Jakarta'));
+
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const initSettings = InitializationSettings(android: androidInit);
+      await _plugin.initialize(settings: initSettings);
+
+      if (_isAndroid) {
+        final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        await androidImpl?.requestNotificationsPermission();
+      }
+    } catch (_) {
+      _initialized = false;
+    }
+  }
+
+  NotificationDetails _details() {
+    return const NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        _channelName,
+        channelDescription: _channelDesc,
+        importance: Importance.high,
+        priority: Priority.high,
+        icon: '@mipmap/ic_launcher',
+      ),
+    );
+  }
+
+  Future<void> showServerNotification({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    if (kIsWeb) return;
+    await init();
+    try {
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: _details(),
+      );
+    } catch (_) {}
+  }
+
+  /// Syncs unread server notifications and triggers system notifications for unseen items.
+  Future<void> processIncomingServerNotifications(List<dynamic> items) async {
+    if (kIsWeb || items.isEmpty) return;
+    final rawLast = await _storage.read(key: _lastNotifKey);
+    final lastSeenId = int.tryParse(rawLast ?? '') ?? 0;
+
+    var maxId = lastSeenId;
+    final toPop = <Map<String, dynamic>>[];
+
+    for (final raw in items) {
+      final map = ApiService.asMap(raw);
+      if (map == null) continue;
+      final id = ApiService.asInt(map['id']);
+      if (id > maxId) maxId = id;
+      if (id > lastSeenId && map['is_read'] != true) {
+        toPop.add(map);
+      }
+    }
+
+    if (maxId > lastSeenId) {
+      await _storage.write(key: _lastNotifKey, value: maxId.toString());
+    }
+
+    // Show up to 3 newest unseen notifications on device
+    for (final n in toPop.take(3)) {
+      await showServerNotification(
+        id: 2000 + (ApiService.asInt(n['id']) % 50000),
+        title: n['title']?.toString() ?? 'Griyasoft PKL',
+        body: n['body']?.toString() ?? '',
+      );
+    }
+  }
+
+  /// Schedules daily reminders 10 minutes before check-in late cutoff & check-out start.
+  Future<void> syncAttendanceReminders({
+    required Map<String, dynamic>? schedule,
+    required bool hasCheckedIn,
+    required bool hasCheckedOut,
+  }) async {
+    if (kIsWeb) return;
+    await init();
+
+    try {
+      await _plugin.cancel(id: 1001);
+      await _plugin.cancel(id: 1002);
+
+      final lateAfter = _parseHourMinute(schedule?['late_after']?.toString()) ?? (8, 0);
+      final checkOutStart = _parseHourMinute(schedule?['check_out_start']?.toString()) ?? (17, 0);
+
+      final inReminder = _minusMinutes(lateAfter.$1, lateAfter.$2, 10);
+      final outReminder = _minusMinutes(checkOutStart.$1, checkOutStart.$2, 10);
+
+      final nextIn = _nextOccurrence(inReminder.$1, inReminder.$2, skipToday: hasCheckedIn);
+      await _plugin.zonedSchedule(
+        id: 1001,
+        title: '10 Menit Lagi Batas Absen Masuk!',
+        body: 'Segera buka Griyasoft PKL dan lakukan absen masuk sebelum terlambat.',
+        scheduledDate: nextIn,
+        notificationDetails: _details(),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.time,
+      );
+
+      final nextOut = _nextOccurrence(outReminder.$1, outReminder.$2, skipToday: hasCheckedOut);
+      await _plugin.zonedSchedule(
+        id: 1002,
+        title: '10 Menit Lagi Jam Pulang PKL!',
+        body: 'Jangan lupa absen pulang & isi jurnal harian kamu sebelum pulang.',
+        scheduledDate: nextOut,
+        notificationDetails: _details(),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.time,
+      );
+    } catch (_) {}
+  }
+
+  (int, int)? _parseHourMinute(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final parts = raw.trim().split(':');
+    if (parts.length < 2) return null;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return null;
+    return (h.clamp(0, 23), m.clamp(0, 59));
+  }
+
+  (int, int) _minusMinutes(int hour, int minute, int minus) {
+    var total = hour * 60 + minute - minus;
+    if (total < 0) total += 24 * 60;
+    return (total ~/ 60, total % 60);
+  }
+
+  tz.TZDateTime _nextOccurrence(int hour, int minute, {bool skipToday = false}) {
+    final now = tz.TZDateTime.now(tz.local);
+    var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
+    if (skipToday || !scheduled.isAfter(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+    return scheduled;
+  }
+}

@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 
 import 'core/api_service.dart';
 import 'core/avatar_store.dart';
+import 'core/notification_service.dart';
 import 'core/theme.dart';
 import 'core/widgets.dart';
 import 'screens/onboarding_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  NotificationService.instance.init();
   runApp(const GriyasoftAbsensiApp());
 }
 
@@ -19,7 +21,7 @@ class GriyasoftAbsensiApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Griyasoft PKL',
+      title: 'Griyasoft',
       debugShowCheckedModeBanner: false,
       scrollBehavior: const _AppScrollBehavior(),
       theme: buildGriyasoftTheme(),
@@ -84,26 +86,21 @@ class _SplashGateState extends State<_SplashGate> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Container(
-                width: 72,
-                height: 72,
+                width: 84,
+                height: 84,
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.lime,
-                  borderRadius: BorderRadius.circular(24),
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(26),
                 ),
-                alignment: Alignment.center,
-                child: const Text(
-                  'G',
-                  style: TextStyle(
-                    color: AppColors.charcoal,
-                    fontSize: 34,
-                    fontWeight: FontWeight.w900,
-                    letterSpacing: -1,
-                  ),
+                child: Image.asset(
+                  'assets/images/logo-icon.png',
+                  fit: BoxFit.contain,
                 ),
               ),
               const SizedBox(height: 16),
               const Text(
-                'Griyasoft PKL',
+                'Griyasoft',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 20,
@@ -112,11 +109,7 @@ class _SplashGateState extends State<_SplashGate> {
                 ),
               ),
               const SizedBox(height: 18),
-              const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(color: AppColors.lime, strokeWidth: 2.5),
-              ),
+              const AppLoadingIndicator(size: 28, color: AppColors.lime, strokeWidth: 2.8),
             ],
           ),
         ),

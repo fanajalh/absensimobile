@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../core/api_service.dart';
 import '../core/avatar_store.dart';
+import '../core/home_widget_service.dart';
 import '../core/theme.dart';
 import '../core/update_checker.dart';
 import '../core/widgets.dart';
@@ -17,26 +18,82 @@ import 'login_screen.dart';
 import 'onboarding_screen.dart';
 
 // ============================================================================
-// 0. PETA LOKASI KANTOR (Electric Blue + Acid Lime + Jet Black)
+// 0. PETA LOKASI KANTOR (Sama persis dengan Web: Google Maps + Radius transparan)
 // ============================================================================
-class AttendanceMapScreen extends StatelessWidget {
-  const AttendanceMapScreen({super.key, required this.schedule, required this.position, required this.onCheckAction});
+class AttendanceMapScreen extends StatefulWidget {
+  const AttendanceMapScreen({
+    super.key,
+    required this.schedule,
+    required this.position,
+    required this.onCheckAction,
+  });
 
   final Map<String, dynamic>? schedule;
   final Position? position;
   final VoidCallback onCheckAction;
 
   @override
+  State<AttendanceMapScreen> createState() => _AttendanceMapScreenState();
+}
+
+class _AttendanceMapScreenState extends State<AttendanceMapScreen> {
+  final MapController _mapCtrl = MapController();
+  Position? _position;
+  bool _satellite = false;
+  bool _locating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _position = widget.position;
+    if (_position == null) {
+      _refreshGps();
+    }
+  }
+
+  Future<void> _refreshGps() async {
+    if (_locating) return;
+    setState(() => _locating = true);
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+      ).timeout(const Duration(seconds: 6));
+      if (!mounted) return;
+      setState(() => _position = pos);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final officeLat = ApiService.asDouble(schedule?['latitude']) ?? -7.39;
-    final officeLng = ApiService.asDouble(schedule?['longitude']) ?? 109.69;
-    final radiusMeters = ApiService.asDouble(schedule?['radius_meters']) ?? 100.0;
+    final officeLat = ApiService.asDouble(widget.schedule?['latitude']) ?? -7.39;
+    final officeLng = ApiService.asDouble(widget.schedule?['longitude']) ?? 109.69;
+    final radiusMeters = ApiService.asDouble(widget.schedule?['radius_meters']) ?? 100.0;
     final officePoint = LatLng(officeLat, officeLng);
 
     double? dist;
-    if (position != null) dist = Geolocator.distanceBetween(position!.latitude, position!.longitude, officeLat, officeLng);
-    final inRadius = dist != null && dist <= radiusMeters;
-    final distLabel = dist == null ? 'GPS...' : (dist >= 1000 ? '${(dist / 1000).toStringAsFixed(1)} km' : '${dist.round()} m');
+    if (_position != null) {
+      dist = Geolocator.distanceBetween(
+        _position!.latitude,
+        _position!.longitude,
+        officeLat,
+        officeLng,
+      );
+    }
+    final hasGps = dist != null;
+    final inRadius = hasGps && dist <= radiusMeters;
+    final distLabel = !hasGps
+        ? (_locating ? 'Mencari GPS...' : 'GPS Off')
+        : (dist >= 1000 ? '${(dist / 1000).toStringAsFixed(1)} km' : '${dist.round()} m');
 
     return Scaffold(
       appBar: AppBar(title: const Text('Peta Lokasi Kantor')),
@@ -46,92 +103,148 @@ class AttendanceMapScreen extends StatelessWidget {
           child: Column(
             children: [
               Expanded(
-                child: Container(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: AppColors.hairline),
-                    boxShadow: AppShadows.softCard,
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(28),
-                    child: Stack(
-                      children: [
-                        FlutterMap(
-                          options: MapOptions(
-                            initialCenter: position != null ? LatLng(position!.latitude, position!.longitude) : officePoint,
-                            initialZoom: 16.5,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: Stack(
+                    children: [
+                      FlutterMap(
+                        mapController: _mapCtrl,
+                        options: MapOptions(
+                          initialCenter: officePoint,
+                          initialZoom: 17,
+                          maxZoom: 20,
+                        ),
+                        children: [
+                          TileLayer(
+                            urlTemplate: _satellite
+                                ? 'https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}'
+                                : 'https://mt{s}.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',
+                            subdomains: const ['0', '1', '2', '3'],
+                            userAgentPackageName: 'id.griyasoft.absensi',
                           ),
-                          children: [
-                            TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', userAgentPackageName: 'id.griyasoft.absensi'),
-                            CircleLayer(
-                              circles: [
-                                CircleMarker(
-                                  point: officePoint,
-                                  radius: radiusMeters,
-                                  useRadiusInMeter: true,
-                                  color: AppColors.primary.withValues(alpha: 0.16),
-                                  borderColor: AppColors.primary,
-                                  borderStrokeWidth: 2.2,
+                          CircleLayer(
+                            circles: [
+                              CircleMarker(
+                                point: officePoint,
+                                radius: radiusMeters,
+                                useRadiusInMeter: true,
+                                color: AppColors.primary.withValues(alpha: 0.14),
+                                borderColor: AppColors.primary,
+                                borderStrokeWidth: 2.0,
+                              ),
+                            ],
+                          ),
+                          MarkerLayer(
+                            markers: [
+                              Marker(
+                                point: officePoint,
+                                width: 42,
+                                height: 42,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppColors.primary,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: Colors.white, width: 3),
+                                  ),
+                                  child: const Icon(Icons.location_on_rounded, color: AppColors.lime, size: 20),
                                 ),
-                              ],
-                            ),
-                            MarkerLayer(
-                              markers: [
+                              ),
+                              if (_position != null)
                                 Marker(
-                                  point: officePoint,
-                                  width: 44,
-                                  height: 44,
+                                  point: LatLng(_position!.latitude, _position!.longitude),
+                                  width: 38,
+                                  height: 38,
                                   child: Container(
                                     decoration: BoxDecoration(
-                                      color: AppColors.primary,
+                                      color: inRadius ? AppColors.emerald : AppColors.rose,
                                       shape: BoxShape.circle,
                                       border: Border.all(color: Colors.white, width: 3),
-                                      boxShadow: AppShadows.primaryGlow,
                                     ),
-                                    child: const Icon(Icons.business_rounded, color: AppColors.lime, size: 20),
+                                    child: const Icon(Icons.person_rounded, color: Colors.white, size: 18),
                                   ),
                                 ),
-                                if (position != null)
-                                  Marker(
-                                    point: LatLng(position!.latitude, position!.longitude),
-                                    width: 40,
-                                    height: 40,
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        color: inRadius ? AppColors.emerald : AppColors.rose,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(color: Colors.white, width: 3),
-                                        boxShadow: AppShadows.floatingDock,
-                                      ),
-                                      child: const Icon(Icons.person_rounded, color: Colors.white, size: 19),
+                            ],
+                          ),
+                        ],
+                      ),
+                      Positioned(
+                        top: 12,
+                        left: 12,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: AppColors.charcoal,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            inRadius ? 'Dalam Radius · $distLabel' : 'Jarak Anda · $distLabel',
+                            style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 12,
+                        right: 12,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            BouncyTap(
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() => _satellite = !_satellite);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: _satellite ? AppColors.lime : Colors.white,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _satellite ? Icons.map_rounded : Icons.satellite_alt_rounded,
+                                      size: 14,
+                                      color: AppColors.charcoal,
                                     ),
-                                  ),
-                              ],
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _satellite ? 'Peta' : 'Satelit',
+                                      style: const TextStyle(
+                                        color: AppColors.charcoal,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            BouncyTap(
+                              onTap: () {
+                                _mapCtrl.move(officePoint, 17);
+                                _refreshGps();
+                              },
+                              child: Container(
+                                width: 32,
+                                height: 32,
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: _locating
+                                    ? const Padding(
+                                        padding: EdgeInsets.all(7),
+                                        child: AppLoadingIndicator(size: 18, strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.my_location_rounded, size: 17, color: AppColors.primary),
+                              ),
                             ),
                           ],
                         ),
-                        Positioned(
-                          top: 12,
-                          left: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: AppColors.charcoal,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  inRadius ? 'Dalam Radius · $distLabel' : 'Jarak Anda · $distLabel',
-                                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -141,7 +254,6 @@ class AttendanceMapScreen extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: AppColors.lime,
                   borderRadius: BorderRadius.circular(28),
-                  boxShadow: AppShadows.softCard,
                 ),
                 child: Column(
                   children: [
@@ -161,15 +273,31 @@ class AttendanceMapScreen extends StatelessWidget {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(schedule?['name']?.toString() ?? 'Kantor Utama Griyasoft', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5)),
+                                Text(widget.schedule?['name']?.toString() ?? 'Kantor Utama Griyasoft', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5)),
                                 Text('Batas radius: ${radiusMeters.round()} meter', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
                               ],
                             ),
                           ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(color: inRadius ? AppColors.emeraldSoft : AppColors.roseSoft, borderRadius: BorderRadius.circular(999)),
-                            child: Text(inRadius ? 'Valid · $distLabel' : 'Di Luar · $distLabel', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: inRadius ? AppColors.emerald : AppColors.rose)),
+                            decoration: BoxDecoration(
+                              color: !hasGps
+                                  ? AppColors.surfaceSecondary
+                                  : (inRadius ? AppColors.emeraldSoft : AppColors.roseSoft),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              !hasGps
+                                  ? distLabel
+                                  : (inRadius ? 'Valid · $distLabel' : 'Di Luar · $distLabel'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: !hasGps
+                                    ? AppColors.textMuted
+                                    : (inRadius ? AppColors.emerald : AppColors.rose),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -181,7 +309,7 @@ class AttendanceMapScreen extends StatelessWidget {
                       icon: Icons.camera_alt_rounded,
                       onTap: () {
                         Navigator.pop(context);
-                        onCheckAction();
+                        widget.onCheckAction();
                       },
                     ),
                   ],
@@ -207,14 +335,8 @@ class LeaveScreen extends StatefulWidget {
 }
 
 class _LeaveScreenState extends State<LeaveScreen> {
-  String _status = 'IZIN';
-  DateTime _startDate = DateTime.now();
-  DateTime _endDate = DateTime.now();
-  final _notesCtrl = TextEditingController();
-  XFile? _attachment;
-  Uint8List? _attachmentBytes;
-  bool _submitting = false;
-  List<dynamic> _recentLeaves = [];
+  bool _loading = true;
+  List<dynamic> _leaves = [];
 
   @override
   void initState() {
@@ -223,360 +345,231 @@ class _LeaveScreenState extends State<LeaveScreen> {
     _loadLeaves();
   }
 
-  @override
-  void dispose() {
-    _notesCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadLeaves() async {
+  Future<void> _loadLeaves({bool showFullLoader = true}) async {
+    if (showFullLoader && mounted) setState(() => _loading = true);
     try {
       final res = await ApiService.instance.getAttendanceHistory();
       final all = ApiService.asList(res['data']);
       if (mounted) {
-        setState(() => _recentLeaves = all.where((e) {
-              final st = ApiService.asMap(e)?['status']?.toString();
-              return st == 'IZIN' || st == 'SAKIT';
-            }).toList());
+        setState(() {
+          _leaves = all.where((e) {
+            final st = ApiService.asMap(e)?['status']?.toString();
+            return st == 'IZIN' || st == 'SAKIT';
+          }).toList();
+        });
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
-  String _fmtDate(DateTime dt) => '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+  Future<void> _openForm({Map<String, dynamic>? initial}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => _LeaveFormPage(initialLeave: initial)),
+    );
+    if (saved == true) _loadLeaves(showFullLoader: false);
+  }
 
-  Future<void> _submit() async {
-    if (_notesCtrl.text.trim().length < 5) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Alasan pengajuan minimal 5 karakter.')));
-      return;
-    }
-    setState(() => _submitting = true);
+  Future<void> _deleteLeave(Map<String, dynamic> item) async {
+    final id = ApiService.asInt(item['id']);
+    if (id <= 0) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Pengajuan?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text('Pengajuan ${item['status'] ?? 'izin'} tanggal ${item['date'] ?? '-'} akan dihapus.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.rose),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
     try {
-      final res = await ApiService.instance.submitLeave(
-        status: _status,
-        notes: _notesCtrl.text.trim(),
-        startDate: _fmtDate(_startDate),
-        endDate: _fmtDate(_endDate),
-        attachment: _attachment,
-      );
+      final res = await ApiService.instance.deleteLeave(id);
       if (!mounted) return;
-      _notesCtrl.clear();
-      setState(() {
-        _attachment = null;
-        _attachmentBytes = null;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res['message']?.toString() ?? 'Terkirim!'), backgroundColor: AppColors.emerald));
-      _loadLeaves();
+      AppTopToast.success(context, res['message']?.toString() ?? 'Pengajuan dihapus.');
+      _loadLeaves(showFullLoader: false);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
-    } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted) AppTopToast.error(context, e.toString());
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final content = MobileMaxWidth(
-      child: ListView(
-        padding: EdgeInsets.only(bottom: widget.asPushedPage ? 28 : 104),
-        children: [
-          AppBlueHeader(
-            borderRadius: 32,
-            padding: EdgeInsets.fromLTRB(
-              18,
-              widget.asPushedPage ? 6 : (MediaQuery.paddingOf(context).top + 16),
-              18,
-              22,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!widget.asPushedPage) ...[
-                  const Text('Izin & Sakit', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
-                  const SizedBox(height: 14),
-                ],
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(color: AppColors.lime, borderRadius: BorderRadius.circular(24)),
-                  child: Row(
-                    children: [
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Pengajuan Resmi', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.2)),
-                            SizedBox(height: 2),
-                            Text('Sertakan alasan & surat keterangan jika diperlukan', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xCC121316))),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Container(
-                        width: 68,
-                        height: 58,
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: const CharacterIllustration(
-                          assetPath: 'assets/characters/leave.svg',
-                          onBlueSurface: false,
-                          fallbackIcon: Icons.event_note_rounded,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AppSegmentedFilter<String>(
-                  value: _status,
-                  options: const [
-                    AppSelectOption(value: 'IZIN', label: 'Izin'),
-                    AppSelectOption(value: 'SAKIT', label: 'Sakit'),
-                  ],
-                  onChanged: (v) => setState(() => _status = v),
-                ),
-                const SizedBox(height: 14),
-
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: AppColors.hairline),
-                    boxShadow: AppShadows.softCard,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: BouncyTap(
-                                onTap: () async {
-                                  final picked = await showDatePicker(context: context, initialDate: _startDate, firstDate: DateTime(_startDate.year - 1), lastDate: DateTime(_startDate.year + 1));
-                                  if (picked != null && mounted) {
-                                    setState(() {
-                                      _startDate = picked;
-                                      if (_endDate.isBefore(_startDate)) _endDate = _startDate;
-                                    });
-                                  }
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                  decoration: BoxDecoration(color: AppColors.surfaceInput, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.hairline)),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text('TANGGAL MULAI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              _fmtDate(_startDate),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          const Icon(Icons.calendar_today_rounded, size: 13, color: AppColors.primary),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: BouncyTap(
-                                onTap: () async {
-                                  final picked = await showDatePicker(context: context, initialDate: _endDate, firstDate: _startDate, lastDate: DateTime(_startDate.year + 1));
-                                  if (picked != null && mounted) setState(() => _endDate = picked);
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                  decoration: BoxDecoration(color: AppColors.surfaceInput, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.hairline)),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text('TANGGAL SELESAI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
-                                      const SizedBox(height: 3),
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              _fmtDate(_endDate),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          const Icon(Icons.calendar_today_rounded, size: 13, color: AppColors.primary),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Divider(height: 1)),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('ALASAN PENGAJUAN *', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                            TextField(
-                              controller: _notesCtrl,
-                              maxLines: 3,
-                              minLines: 2,
-                              decoration: const InputDecoration(hintText: 'Tuliskan alasan pengajuan Anda...', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false, contentPadding: EdgeInsets.symmetric(vertical: 8)),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-
-                BouncyTap(
-                  onTap: () async {
-                    try {
-                      final img = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 75);
-                      if (img == null) return;
-                      final bytes = await img.readAsBytes();
-                      if (mounted) {
-                        setState(() {
-                          _attachment = img;
-                          _attachmentBytes = bytes;
-                        });
-                      }
-                    } catch (_) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Gagal memilih lampiran dari galeri.')),
-                        );
-                      }
-                    }
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(22),
-                      border: Border.all(color: _attachmentBytes != null ? AppColors.primary : AppColors.hairline),
-                      boxShadow: AppShadows.softCard,
+      child: _loading
+          ? const Center(child: AppLoadingIndicator())
+          : CharacterRefreshIndicator(
+              onRefresh: () => _loadLeaves(showFullLoader: false),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.only(bottom: widget.asPushedPage ? 28 : 104),
+                children: [
+                  AppBlueHeader(
+                    borderRadius: 32,
+                    padding: EdgeInsets.fromLTRB(
+                      18,
+                      widget.asPushedPage ? 6 : (MediaQuery.paddingOf(context).top + 16),
+                      18,
+                      22,
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            width: 44,
-                            height: 44,
-                            color: AppColors.surfaceSoft,
-                            child: _attachmentBytes != null
-                                ? Image.memory(_attachmentBytes!, fit: BoxFit.cover)
-                                : const Icon(Icons.attach_file_rounded, color: AppColors.primary, size: 20),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        if (!widget.asPushedPage) ...[
+                          const Text('Izin & Sakit', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
+                          const SizedBox(height: 14),
+                        ],
+                        Container(
+                          padding: const EdgeInsets.all(15),
+                          decoration: BoxDecoration(color: AppColors.lime, borderRadius: BorderRadius.circular(24)),
+                          child: Row(
                             children: [
-                              Text(_attachment == null ? 'Bukti Pendukung (Opsional)' : _attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                              const Text('Unggah foto surat dokter / bukti (maks. 2MB)', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+                              Container(
+                                width: 56,
+                                height: 54,
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: const CharacterIllustration(
+                                  assetPath: 'assets/characters/leave.svg',
+                                  onBlueSurface: false,
+                                  fallbackIcon: Icons.event_note_rounded,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('${_leaves.length} Pengajuan', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3)),
+                                    const Text('Riwayat izin & sakit tercatat', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.charcoal)),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              BouncyTap(
+                                onTap: () => _openForm(),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                  decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.add_rounded, color: AppColors.lime, size: 17),
+                                      SizedBox(width: 4),
+                                      Text('Ajukan', style: TextStyle(color: AppColors.lime, fontSize: 12.5, fontWeight: FontWeight.w800)),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
-                        if (_attachment != null)
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
-                            onPressed: () => setState(() {
-                              _attachment = null;
-                              _attachmentBytes = null;
-                            }),
-                          )
-                        else
-                          const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
                       ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
-
-                AppPrimaryPillButton(
-                  label: _submitting ? 'Mengirim...' : 'Kirim Pengajuan',
-                  icon: Icons.send_rounded,
-                  loading: _submitting,
-                  onTap: _submit,
-                ),
-
-                if (_recentLeaves.isNotEmpty) ...[
-                  const SizedBox(height: 22),
-                  const Padding(
-                    padding: EdgeInsets.only(left: 4),
-                    child: Text('RIWAYAT PENGAJUAN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: AppColors.textMuted)),
-                  ),
-                  const SizedBox(height: 8),
-                  for (var i = 0; i < _recentLeaves.length; i++) ...[
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: i == 0 ? AppColors.limeSoft : Colors.white,
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: AppColors.hairline),
-                        boxShadow: AppShadows.softCard,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(_recentLeaves[i]['notes']?.toString() ?? '-', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                                const SizedBox(height: 2),
-                                Text('${_recentLeaves[i]['status']} · ${_recentLeaves[i]['date']}', style: const TextStyle(fontSize: 12, color: AppColors.textMuted)),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: _leaves.isEmpty
+                        ? AppEmptyStateCard(
+                            assetPath: 'assets/characters/leave.svg',
+                            title: 'Belum ada pengajuan izin',
+                            subtitle: 'Ajukan izin atau sakit dengan menyertakan alasan dan surat keterangan jika diperlukan.',
+                            actionLabel: 'Buat Pengajuan',
+                            onAction: () => _openForm(),
+                          )
+                        : Column(
+                            children: [
+                              for (var i = 0; i < _leaves.length; i++) ...[
+                                Builder(builder: (_) {
+                                  final item = ApiService.asMap(_leaves[i]) ?? const <String, dynamic>{};
+                                  final isSick = item['status'] == 'SAKIT';
+                                  final attUrl = item['attachment_url']?.toString().trim() ?? '';
+                                  return Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(24),
+                                      boxShadow: AppShadows.softCard,
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: isSick ? AppColors.roseSoft : AppColors.surfaceSoft,
+                                                borderRadius: BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                item['status']?.toString() ?? 'IZIN',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: isSick ? AppColors.rose : AppColors.primary,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                item['date']?.toString() ?? '-',
+                                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.textMuted),
+                                              ),
+                                            ),
+                                            IconButton(
+                                              visualDensity: VisualDensity.compact,
+                                              icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
+                                              onPressed: () => _openForm(initial: item),
+                                            ),
+                                            IconButton(
+                                              visualDensity: VisualDensity.compact,
+                                              icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.rose),
+                                              onPressed: () => _deleteLeave(item),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          item['notes']?.toString() ?? '-',
+                                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.charcoal, height: 1.4),
+                                        ),
+                                        if (attUrl.isNotEmpty) ...[
+                                          const SizedBox(height: 10),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(14),
+                                            child: Image.network(
+                                              attUrl,
+                                              height: 120,
+                                              width: double.infinity,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  );
+                                }),
+                                if (i < _leaves.length - 1) const SizedBox(height: 10),
                               ],
-                            ),
+                            ],
                           ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                            decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
-                            child: const Text('Terkirim', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.lime)),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (i < _recentLeaves.length - 1) const SizedBox(height: 8),
-                  ],
+                  ),
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
-      ),
     );
 
     if (widget.asPushedPage) {
@@ -586,6 +579,291 @@ class _LeaveScreenState extends State<LeaveScreen> {
       );
     }
     return content;
+  }
+}
+
+class _LeaveFormPage extends StatefulWidget {
+  const _LeaveFormPage({this.initialLeave});
+  final Map<String, dynamic>? initialLeave;
+
+  @override
+  State<_LeaveFormPage> createState() => _LeaveFormPageState();
+}
+
+class _LeaveFormPageState extends State<_LeaveFormPage> {
+  String _status = 'IZIN';
+  DateTime _startDate = DateTime.now();
+  DateTime _endDate = DateTime.now();
+  final _notesCtrl = TextEditingController();
+  XFile? _attachment;
+  Uint8List? _attachmentBytes;
+  bool _submitting = false;
+
+  bool get _isEdit => widget.initialLeave != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final init = widget.initialLeave;
+    if (init != null) {
+      _status = init['status']?.toString() == 'SAKIT' ? 'SAKIT' : 'IZIN';
+      _notesCtrl.text = init['notes']?.toString() ?? '';
+      final parsed = DateTime.tryParse(init['date']?.toString() ?? '');
+      if (parsed != null) {
+        _startDate = parsed;
+        _endDate = parsed;
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  String _fmtDate(DateTime dt) => '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+  Future<void> _submit() async {
+    if (_notesCtrl.text.trim().length < 5) {
+      AppTopToast.error(context, 'Alasan pengajuan minimal 5 karakter.');
+      return;
+    }
+    setState(() => _submitting = true);
+    try {
+      final res = _isEdit
+          ? await ApiService.instance.updateLeave(
+              id: ApiService.asInt(widget.initialLeave!['id']),
+              status: _status,
+              notes: _notesCtrl.text.trim(),
+              date: _fmtDate(_startDate),
+              attachment: _attachment,
+            )
+          : await ApiService.instance.submitLeave(
+              status: _status,
+              notes: _notesCtrl.text.trim(),
+              startDate: _fmtDate(_startDate),
+              endDate: _fmtDate(_endDate),
+              attachment: _attachment,
+            );
+      if (!mounted) return;
+      AppTopToast.success(context, res['message']?.toString() ?? 'Terkirim!');
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) AppTopToast.error(context, e.toString());
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(_isEdit ? 'Edit Pengajuan' : 'Ajukan Izin / Sakit')),
+      body: MobileMaxWidth(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            AppSegmentedFilter<String>(
+              value: _status,
+              options: const [
+                AppSelectOption(value: 'IZIN', label: 'Izin'),
+                AppSelectOption(value: 'SAKIT', label: 'Sakit'),
+              ],
+              onChanged: (v) => setState(() => _status = v),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: BouncyTap(
+                            onTap: () async {
+                              final picked = await showDatePicker(
+                                context: context,
+                                initialDate: _startDate,
+                                firstDate: DateTime(_startDate.year - 1),
+                                lastDate: DateTime(_startDate.year + 1),
+                              );
+                              if (picked != null && mounted) {
+                                setState(() {
+                                  _startDate = picked;
+                                  if (_endDate.isBefore(_startDate)) _endDate = _startDate;
+                                });
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(color: AppColors.surfaceInput, borderRadius: BorderRadius.circular(14)),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(_isEdit ? 'TANGGAL' : 'TANGGAL MULAI', style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
+                                  const SizedBox(height: 3),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _fmtDate(_startDate),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      const Icon(Icons.calendar_today_rounded, size: 13, color: AppColors.primary),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (!_isEdit) ...[
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: BouncyTap(
+                              onTap: () async {
+                                final picked = await showDatePicker(
+                                  context: context,
+                                  initialDate: _endDate,
+                                  firstDate: _startDate,
+                                  lastDate: DateTime(_startDate.year + 1),
+                                );
+                                if (picked != null && mounted) setState(() => _endDate = picked);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(color: AppColors.surfaceInput, borderRadius: BorderRadius.circular(14)),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('TANGGAL SELESAI', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
+                                    const SizedBox(height: 3),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            _fmtDate(_endDate),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: AppColors.charcoal),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        const Icon(Icons.calendar_today_rounded, size: 13, color: AppColors.primary),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Divider(height: 1)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                    child: AppTextField(
+                      controller: _notesCtrl,
+                      label: 'ALASAN PENGAJUAN',
+                      requiredMark: true,
+                      prefixIcon: Icons.edit_note_rounded,
+                      hintText: 'Jelaskan alasan izin / sakit secara singkat...',
+                      textCapitalization: TextCapitalization.sentences,
+                      minLines: 2,
+                      maxLines: 4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            BouncyTap(
+              onTap: () async {
+                try {
+                  final img = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 75);
+                  if (img == null) return;
+                  final bytes = await img.readAsBytes();
+                  if (mounted) {
+                    setState(() {
+                      _attachment = img;
+                      _attachmentBytes = bytes;
+                    });
+                  }
+                } catch (_) {
+                  if (context.mounted) {
+                    AppTopToast.error(context, 'Gagal memilih lampiran dari galeri.');
+                  }
+                }
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        color: AppColors.surfaceSoft,
+                        child: _attachmentBytes != null
+                            ? Image.memory(_attachmentBytes!, fit: BoxFit.cover)
+                            : const Icon(Icons.attach_file_rounded, color: AppColors.primary, size: 20),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_attachment == null ? 'Bukti Pendukung (Opsional)' : _attachment!.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                          const Text('Unggah foto surat dokter / bukti (maks. 2MB)', style: TextStyle(fontSize: 11, color: AppColors.textMuted)),
+                        ],
+                      ),
+                    ),
+                    if (_attachment != null)
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
+                        onPressed: () => setState(() {
+                          _attachment = null;
+                          _attachmentBytes = null;
+                        }),
+                      )
+                    else
+                      const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            AppPrimaryPillButton(
+              label: _submitting ? 'Menyimpan...' : (_isEdit ? 'Simpan Perubahan' : 'Kirim Pengajuan'),
+              icon: Icons.send_rounded,
+              loading: _submitting,
+              onTap: _submit,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -602,7 +880,6 @@ class ProjectsScreen extends StatefulWidget {
 
 class _ProjectsScreenState extends State<ProjectsScreen> {
   List<dynamic> _projects = [];
-  String _filter = 'ALL';
   bool _loading = true;
 
   @override
@@ -623,21 +900,48 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     }
   }
 
-  Future<void> _openCreateProject() async {
-    final created = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => const _ProjectFormPage()),
+  Future<void> _openProjectForm({Map<String, dynamic>? initial}) async {
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => _ProjectFormPage(initialProject: initial)),
     );
-    if (created == true) _load(showFullLoader: false);
+    if (saved == true) _load(showFullLoader: false);
+  }
+
+  Future<void> _deleteProject(Map<String, dynamic> p) async {
+    final id = ApiService.asInt(p['id']);
+    if (id <= 0) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Hapus Proyek?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: Text('Proyek "${p['name'] ?? '-'}" akan dihapus permanen.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.rose),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      final res = await ApiService.instance.deleteProject(id);
+      if (!mounted) return;
+      AppTopToast.success(context, res['message']?.toString() ?? 'Proyek dihapus.');
+      _load(showFullLoader: false);
+    } catch (e) {
+      if (mounted) AppTopToast.error(context, e.toString());
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final ongoing = _projects.where((p) => ApiService.asMap(p)?['status'] == 'ONGOING').length;
-    final filtered = _projects.where((p) {
-      final item = ApiService.asMap(p);
-      if (item == null) return false;
-      return _filter == 'ALL' || item['status'] == _filter;
-    }).toList();
+    final items = _projects
+        .map((p) => ApiService.asMap(p))
+        .whereType<Map<String, dynamic>>()
+        .toList();
 
     final body = MobileMaxWidth(
       child: _loading
@@ -687,14 +991,14 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('$ongoing Proyek Berjalan', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3)),
-                                    Text('Total ${_projects.length} karya tercatat', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.charcoal.withValues(alpha: 0.78))),
+                                    Text('${items.length} Tugas & Karya', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3)),
+                                    const Text('Semua pengumpulan proyek tercatat', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.charcoal)),
                                   ],
                                 ),
                               ),
                               const SizedBox(width: 8),
                               BouncyTap(
-                                onTap: _openCreateProject,
+                                onTap: () => _openProjectForm(),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                                   decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
@@ -718,29 +1022,18 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                     padding: const EdgeInsets.all(16),
                     child: Column(
                       children: [
-                        AppSegmentedFilter<String>(
-                          value: _filter,
-                          options: const [
-                            AppSelectOption(value: 'ALL', label: 'Semua'),
-                            AppSelectOption(value: 'ONGOING', label: 'Berjalan'),
-                            AppSelectOption(value: 'COMPLETED', label: 'Selesai'),
-                          ],
-                          onChanged: (v) => setState(() => _filter = v),
-                        ),
-                        const SizedBox(height: 14),
-                        if (filtered.isEmpty)
+                        if (items.isEmpty)
                           AppEmptyStateCard(
                             assetPath: 'assets/characters/projects.svg',
                             title: 'Belum ada proyek PKL',
                             subtitle: 'Upload hasil karya atau tugas proyek kamu supaya bisa direview oleh mentor.',
                             actionLabel: 'Upload Proyek Sekarang',
-                            onAction: _openCreateProject,
+                            onAction: () => _openProjectForm(),
                           )
                         else
-                          for (var i = 0; i < filtered.length; i++) ...[
+                          for (var i = 0; i < items.length; i++) ...[
                             Builder(builder: (_) {
-                              final p = ApiService.asMap(filtered[i]) ?? const <String, dynamic>{};
-                              final done = p['status'] == 'COMPLETED';
+                              final p = items[i];
                               final url = p['project_url']?.toString().trim() ?? '';
                               final desc = p['description']?.toString().trim() ?? '';
                               return Container(
@@ -748,7 +1041,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 decoration: BoxDecoration(
                                   color: Colors.white,
                                   borderRadius: BorderRadius.circular(24),
-                                  border: Border.all(color: AppColors.hairline),
                                   boxShadow: AppShadows.softCard,
                                 ),
                                 child: Column(
@@ -759,8 +1051,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                         Container(
                                           width: 44,
                                           height: 44,
-                                          decoration: BoxDecoration(color: done ? AppColors.lime : AppColors.surfaceSoft, shape: BoxShape.circle),
-                                          child: Icon(done ? Icons.check_rounded : Icons.code_rounded, color: done ? AppColors.charcoal : AppColors.primary, size: 21),
+                                          decoration: const BoxDecoration(color: AppColors.surfaceSoft, shape: BoxShape.circle),
+                                          child: const Icon(Icons.code_rounded, color: AppColors.primary, size: 21),
                                         ),
                                         const SizedBox(width: 12),
                                         Expanded(
@@ -768,16 +1060,22 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
                                               Text(p['name']?.toString() ?? '-', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppColors.charcoal)),
-                                              Text('${p['client'] ?? 'Internal'} · ${p['category'] ?? '-'}', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
+                                              Text('${p['client'] ?? 'Internal'} · ${p['category'] ?? 'Tugas'}', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
                                             ],
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                          decoration: BoxDecoration(color: done ? AppColors.lime : AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
-                                          child: Text(p['status']?.toString() ?? '-', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: done ? AppColors.charcoal : Colors.white)),
-                                        ),
+                                        if (p['is_owner'] == true) ...[
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
+                                            onPressed: () => _openProjectForm(initial: p),
+                                          ),
+                                          IconButton(
+                                            visualDensity: VisualDensity.compact,
+                                            icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.rose),
+                                            onPressed: () => _deleteProject(p),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                     if (desc.isNotEmpty) ...[
@@ -802,7 +1100,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                                 ),
                               );
                             }),
-                            if (i < filtered.length - 1) const SizedBox(height: 10),
+                            if (i < items.length - 1) const SizedBox(height: 10),
                           ],
                       ],
                     ),
@@ -821,7 +1119,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 }
 
 class _ProjectFormPage extends StatefulWidget {
-  const _ProjectFormPage();
+  const _ProjectFormPage({this.initialProject});
+  final Map<String, dynamic>? initialProject;
 
   @override
   State<_ProjectFormPage> createState() => _ProjectFormPageState();
@@ -836,6 +1135,21 @@ class _ProjectFormPageState extends State<_ProjectFormPage> {
   Uint8List? _fileBytes;
   bool _submitting = false;
 
+  bool get _isEdit => widget.initialProject != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final init = widget.initialProject;
+    if (init != null) {
+      _nameCtrl.text = init['name']?.toString() ?? '';
+      _descCtrl.text = init['description']?.toString() ?? '';
+      _urlCtrl.text = init['project_url']?.toString() ?? '';
+      final cat = init['category']?.toString();
+      if (cat != null && cat.isNotEmpty) _category = cat;
+    }
+  }
+
   @override
   void dispose() {
     _nameCtrl.dispose();
@@ -846,23 +1160,32 @@ class _ProjectFormPageState extends State<_ProjectFormPage> {
 
   Future<void> _submit() async {
     if (_nameCtrl.text.trim().isEmpty || _descCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Judul dan deskripsi proyek wajib diisi.')));
+      AppTopToast.error(context, 'Judul dan deskripsi proyek wajib diisi.');
       return;
     }
     setState(() => _submitting = true);
     try {
-      final res = await ApiService.instance.submitProject(
-        name: _nameCtrl.text.trim(),
-        description: _descCtrl.text.trim(),
-        category: _category,
-        projectUrl: _urlCtrl.text.trim(),
-        file: _file,
-      );
+      final res = _isEdit
+          ? await ApiService.instance.updateProject(
+              id: ApiService.asInt(widget.initialProject!['id']),
+              name: _nameCtrl.text.trim(),
+              description: _descCtrl.text.trim(),
+              category: _category,
+              projectUrl: _urlCtrl.text.trim(),
+              file: _file,
+            )
+          : await ApiService.instance.submitProject(
+              name: _nameCtrl.text.trim(),
+              description: _descCtrl.text.trim(),
+              category: _category,
+              projectUrl: _urlCtrl.text.trim(),
+              file: _file,
+            );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res['message']?.toString() ?? 'Proyek diunggah!'), backgroundColor: AppColors.emerald));
+      AppTopToast.success(context, res['message']?.toString() ?? 'Proyek tersimpan!');
       Navigator.pop(context, true);
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
+      if (mounted) AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -871,75 +1194,76 @@ class _ProjectFormPageState extends State<_ProjectFormPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Upload Proyek Baru')),
+      appBar: AppBar(title: Text(_isEdit ? 'Edit Proyek' : 'Upload Proyek')),
       body: MobileMaxWidth(
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text('Kirimkan hasil karya atau tugas proyek Anda untuk direview mentor.', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
-            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: AppColors.hairline),
-                boxShadow: AppShadows.softCard,
+                borderRadius: BorderRadius.circular(24),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('JUDUL PROYEK *', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                  const SizedBox(height: 6),
-                  TextField(
+                  AppTextField(
                     controller: _nameCtrl,
-                    decoration: const InputDecoration(hintText: 'Contoh: Website Portfolio Siswa'),
+                    label: 'JUDUL PROYEK',
+                    requiredMark: true,
+                    prefixIcon: Icons.work_outline_rounded,
+                    hintText: 'Nama proyek yang dikerjakan',
+                    textCapitalization: TextCapitalization.words,
+                    textInputAction: TextInputAction.next,
                   ),
-                  const SizedBox(height: 16),
-                  const Text('KATEGORI', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted)),
+                  const SizedBox(height: 15),
+                  const Text('KATEGORI', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.35)),
                   const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: ['Web App', 'Mobile App', 'UI/UX', 'Portofolio PKL'].map((cat) {
-                      final active = _category == cat;
+                    children: ['Web App', 'Mobile App', 'UI/UX', 'Portofolio'].map((cat) {
+                      final value = cat == 'Portofolio' ? 'Portofolio PKL' : cat;
+                      final active = _category == value;
                       return BouncyTap(
-                        onTap: () => setState(() => _category = cat),
+                        onTap: () => setState(() => _category = value),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                           decoration: BoxDecoration(
                             color: active ? AppColors.charcoal : AppColors.surfaceInput,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: active ? AppColors.charcoal : AppColors.hairline),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: active ? AppColors.charcoal : AppColors.hairline,
+                            ),
                           ),
                           child: Text(cat, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: active ? AppColors.lime : AppColors.textMuted)),
                         ),
                       );
                     }).toList(),
                   ),
-                  const SizedBox(height: 16),
-                  const Text('DESKRIPSI PROYEK *', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                  const SizedBox(height: 6),
-                  TextField(
+                  const SizedBox(height: 15),
+                  AppTextField(
                     controller: _descCtrl,
+                    label: 'DESKRIPSI',
+                    requiredMark: true,
+                    prefixIcon: Icons.description_outlined,
+                    hintText: 'Ringkasan fitur & teknologi yang digunakan',
+                    textCapitalization: TextCapitalization.sentences,
+                    minLines: 2,
                     maxLines: 4,
-                    minLines: 3,
-                    decoration: const InputDecoration(hintText: 'Jelaskan fitur, teknologi yang digunakan, dan tujuan proyek ini...'),
+                    showCounter: true,
                   ),
-                  const SizedBox(height: 16),
-                  const Text('LINK PROYEK (GOOGLE DRIVE / GITHUB)', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                  const SizedBox(height: 6),
-                  TextField(
+                  const SizedBox(height: 15),
+                  AppTextField(
                     controller: _urlCtrl,
+                    label: 'LINK PROYEK',
+                    prefixIcon: Icons.link_rounded,
+                    hintText: 'https://github.com/...',
                     keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.link_rounded, size: 19),
-                      hintText: 'https://github.com/... atau https://drive.google.com/...',
-                    ),
+                    textInputAction: TextInputAction.done,
                   ),
-                  const SizedBox(height: 6),
-                  const Text('Gunakan link ini jika ukuran file proyek Anda lebih dari 10 MB.', style: TextStyle(fontSize: 10.5, color: AppColors.textMuted)),
                 ],
               ),
             ),
@@ -958,9 +1282,7 @@ class _ProjectFormPageState extends State<_ProjectFormPage> {
                   }
                 } catch (_) {
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Gagal memilih file dari galeri.')),
-                    );
+                    AppTopToast.error(context, 'Gagal memilih file.');
                   }
                 }
               },
@@ -968,27 +1290,25 @@ class _ProjectFormPageState extends State<_ProjectFormPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(color: _fileBytes != null ? AppColors.primary : AppColors.hairline),
-                  boxShadow: AppShadows.softCard,
+                  borderRadius: BorderRadius.circular(20),
                 ),
                 child: Row(
                   children: [
                     ClipRRect(
                       borderRadius: BorderRadius.circular(12),
                       child: Container(
-                        width: 44,
-                        height: 44,
+                        width: 42,
+                        height: 42,
                         color: AppColors.surfaceSoft,
                         child: _fileBytes != null
                             ? Image.memory(_fileBytes!, fit: BoxFit.cover)
-                            : const Icon(Icons.upload_file_rounded, color: AppColors.primary, size: 21),
+                            : const Icon(Icons.upload_file_rounded, color: AppColors.primary, size: 20),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        _file == null ? 'File / Screenshot Proyek (Opsional)' : _file!.name,
+                        _file == null ? 'Lampiran (Opsional)' : _file!.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
@@ -1010,7 +1330,7 @@ class _ProjectFormPageState extends State<_ProjectFormPage> {
             ),
             const SizedBox(height: 16),
             AppPrimaryPillButton(
-              label: _submitting ? 'Mengunggah...' : 'Kirim Proyek Baru',
+              label: _submitting ? 'Mengunggah...' : 'Kirim Proyek',
               icon: Icons.send_rounded,
               loading: _submitting,
               onTap: _submit,
@@ -1070,6 +1390,17 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     if (dt == null) return s;
     const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     return '${dt.day} ${months[dt.month]} ${dt.year}';
+  }
+
+  Future<void> _downloadReceipt(String url) async {
+    final cleaned = url.trim();
+    if (cleaned.isEmpty) return;
+    final opened = await UpdateChecker.instance.openExternalUrl(cleaned);
+    if (!opened && mounted) {
+      await Clipboard.setData(ClipboardData(text: cleaned));
+      if (!mounted) return;
+      AppTopToast.info(context, 'Link kwitansi disalin. Buka di browser untuk mengunduh/mencetak PDF.');
+    }
   }
 
   Future<void> _openUploadSheet({int? paymentId, required String title, required int amount}) async {
@@ -1151,9 +1482,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                   });
                                 } catch (_) {
                                   if (mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Gagal memilih foto bukti transfer.')),
-                                    );
+                                    AppTopToast.error(context, 'Gagal memilih foto bukti transfer.');
                                   }
                                 }
                               },
@@ -1162,10 +1491,6 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           decoration: BoxDecoration(
                             color: AppColors.surfaceInput,
                             borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: previewBytes == null ? AppColors.hairline : AppColors.primary,
-                              width: previewBytes == null ? 1 : 1.5,
-                            ),
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: previewBytes != null
@@ -1197,11 +1522,13 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      TextField(
+                      AppTextField(
                         controller: notesCtrl,
-                        decoration: const InputDecoration(
-                          hintText: 'Catatan transfer (opsional, misal: BCA a.n Aisyah)',
-                        ),
+                        label: 'CATATAN TRANSFER (OPSIONAL)',
+                        prefixIcon: Icons.sticky_note_2_outlined,
+                        hintText: 'Contoh: Transfer a.n. Budi via BRI',
+                        textCapitalization: TextCapitalization.sentences,
+                        textInputAction: TextInputAction.done,
                       ),
                       const SizedBox(height: 16),
                       AppPrimaryPillButton(
@@ -1219,14 +1546,12 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             if (!ctx.mounted) return;
                             Navigator.pop(ctx);
                             if (!mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text(res['message']?.toString() ?? 'Bukti terkirim!'), backgroundColor: AppColors.emerald),
-                            );
+                            AppTopToast.success(context, res['message']?.toString() ?? 'Bukti terkirim!');
                             _load(showFullLoader: false);
                           } catch (e) {
                             if (ctx.mounted) setSheetState(() => uploading = false);
                             if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
+                              AppTopToast.error(context, e.toString());
                             }
                           }
                         },
@@ -1357,7 +1682,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                             'STATUS KOS',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.4),
+                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.1),
                                           ),
                                         ),
                                         const SizedBox(width: 4),
@@ -1395,7 +1720,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                             'BIAYA BULANAN',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.charcoal, letterSpacing: 0.4),
+                                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.charcoal, letterSpacing: 0.1),
                                           ),
                                         ),
                                         const SizedBox(width: 4),
@@ -1433,7 +1758,6 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(26),
-                            border: Border.all(color: totalBelum > 0 ? AppColors.rose.withValues(alpha: 0.28) : AppColors.hairline),
                             boxShadow: AppShadows.softCard,
                           ),
                           child: Column(
@@ -1450,7 +1774,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w800,
-                                            letterSpacing: 0.5,
+                                            letterSpacing: 0.1,
                                             color: totalBelum > 0 ? AppColors.rose : AppColors.emerald,
                                           ),
                                         ),
@@ -1510,7 +1834,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                         SizedBox(width: 8),
                                         Text(
                                           'BAYAR LUNAS SEKALIGUS',
-                                          style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: 0.3),
+                                          style: TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800, letterSpacing: 0.1),
                                         ),
                                       ],
                                     ),
@@ -1557,159 +1881,305 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                               final isLunas = status == 'LUNAS';
                               final isWaiting = status == 'WAITING';
                               final proofUrl = p['proof_url']?.toString();
+                              final receiptUrl = p['receipt_url']?.toString();
                               final amountVal = ApiService.asInt(p['amount']);
                               final paymentIdVal = ApiService.asInt(p['id']);
+                              final titleText = p['title']?.toString() ?? '-';
+                              final periodText = p['period_type']?.toString() ?? 'PERIODE BULANAN';
+                              final invoiceCode = paymentIdVal.toString().padLeft(4, '0');
+                              final studentName = (_summary?['student_name']?.toString() ?? p['student_name']?.toString() ?? '').trim();
 
                               final statusBg = isLunas
-                                  ? AppColors.emeraldSoft
-                                  : (isWaiting ? AppColors.surfaceSoft : AppColors.amberSoft);
-                              final statusColor = isLunas
-                                  ? AppColors.emerald
+                                  ? AppColors.lime
                                   : (isWaiting ? AppColors.primary : AppColors.amber);
+                              final statusTextColor = isLunas ? AppColors.charcoal : Colors.white;
                               final statusText = isLunas
-                                  ? 'LUNAS'
-                                  : (isWaiting ? 'MENUNGGU' : 'PENDING');
+                                  ? 'LUNAS · ACC'
+                                  : (isWaiting ? 'MENUNGGU ACC' : 'BELUM BAYAR');
 
-                              return Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(24),
-                                  border: Border.all(color: AppColors.hairline),
-                                  boxShadow: AppShadows.softCard,
-                                ),
-                                child: Column(
-                                  children: [
-                                    Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(p['title']?.toString() ?? '-', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                p['period_type']?.toString() ?? 'PERIODE BULANAN',
-                                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: AppColors.textMuted, letterSpacing: 0.4),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                          decoration: BoxDecoration(color: statusBg, borderRadius: BorderRadius.circular(999)),
-                                          child: Text(statusText, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: statusColor)),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                      decoration: BoxDecoration(color: AppColors.surfaceInput, borderRadius: BorderRadius.circular(14), border: Border.all(color: AppColors.hairline)),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                const Text('JATUH TEMPO', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
-                                                const SizedBox(height: 2),
-                                                Text(_formatDate(p['due_date']), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.charcoal)),
-                                              ],
-                                            ),
-                                          ),
-                                          Container(width: 1, height: 24, color: AppColors.hairline),
-                                          const SizedBox(width: 12),
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                const Text('TANGGAL BAYAR', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
-                                                const SizedBox(height: 2),
-                                                Text(_formatDate(p['paid_at']), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.charcoal)),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
+                              Widget receiptRow(String label, String value, {bool bold = false}) {
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 4),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        label,
+                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textMuted),
                                       ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              const Text('JUMLAH', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
-                                              Text(
-                                                _rp.format(amountVal),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900, color: AppColors.charcoal, fontFeatures: [FontFeature.tabularFigures()]),
-                                              ),
-                                            ],
+                                      const SizedBox(width: 12),
+                                      Flexible(
+                                        child: Text(
+                                          value,
+                                          textAlign: TextAlign.right,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+                                            color: AppColors.charcoal,
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
-                                        if (!isLunas && !isWaiting)
-                                          BouncyTap(
-                                            onTap: () => _openUploadSheet(
-                                              paymentId: paymentIdVal,
-                                              title: p['title']?.toString() ?? 'Tagihan',
-                                              amount: amountVal,
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
+
+                              Widget ticketDivider() {
+                                return SizedBox(
+                                  height: 22,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                                        child: LayoutBuilder(
+                                          builder: (context, constraints) {
+                                            final dashCount = (constraints.maxWidth / 9).floor().clamp(8, 44);
+                                            return Row(
+                                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                              children: List.generate(
+                                                dashCount,
+                                                (_) => Container(width: 5, height: 1.5, color: AppColors.hairline),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                      Positioned(
+                                        left: -10,
+                                        child: Container(
+                                          width: 20,
+                                          height: 20,
+                                          decoration: const BoxDecoration(color: AppColors.canvas, shape: BoxShape.circle),
+                                        ),
+                                      ),
+                                      Positioned(
+                                        right: -10,
+                                        child: Container(
+                                          width: 20,
+                                          height: 20,
+                                          decoration: const BoxDecoration(color: AppColors.canvas, shape: BoxShape.circle),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              }
+
+                              return ClipRRect(
+                                borderRadius: BorderRadius.circular(24),
+                                child: Container(
+                                  color: Colors.white,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      // Header strip: Kwitansi Resmi (LUNAS) vs Struk Tagihan (BELUM/MENUNGGU)
+                                      Container(
+                                        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+                                        color: isLunas
+                                            ? AppColors.charcoal
+                                            : (isWaiting ? AppColors.surfaceSoft : AppColors.surfaceInput),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              width: 34,
+                                              height: 34,
+                                              decoration: BoxDecoration(
+                                                color: isLunas
+                                                    ? AppColors.emerald
+                                                    : (isWaiting ? AppColors.primary : AppColors.amberSoft),
+                                                borderRadius: BorderRadius.circular(10),
+                                              ),
+                                              child: Icon(
+                                                isLunas ? Icons.verified_rounded : Icons.receipt_long_rounded,
+                                                size: 18,
+                                                color: isLunas || isWaiting ? Colors.white : AppColors.amber,
+                                              ),
                                             ),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                                              decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(999)),
-                                              child: const Row(
-                                                mainAxisSize: MainAxisSize.min,
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
                                                 children: [
-                                                  Icon(Icons.upload_rounded, color: Colors.white, size: 15),
-                                                  SizedBox(width: 6),
-                                                  Text('UPLOAD BUKTI', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                                  Text(
+                                                    isLunas ? 'KWITANSI RESMI' : 'STRUK TAGIHAN',
+                                                    style: TextStyle(
+                                                      fontSize: 10,
+                                                      fontWeight: FontWeight.w800,
+                                                      letterSpacing: 0.1,
+                                                      color: isLunas ? AppColors.lime : AppColors.textMuted,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 1),
+                                                  Text(
+                                                    isLunas ? 'No. KW-$invoiceCode' : 'No. INV-$invoiceCode',
+                                                    style: TextStyle(
+                                                      fontSize: 13.5,
+                                                      fontWeight: FontWeight.w900,
+                                                      color: isLunas ? Colors.white : AppColors.charcoal,
+                                                    ),
+                                                  ),
                                                 ],
                                               ),
                                             ),
-                                          )
-                                        else
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              if (proofUrl != null && proofUrl.isNotEmpty)
-                                                BouncyTap(
-                                                  onTap: () => _showProofPreview(title: p['title']?.toString() ?? 'Tagihan', url: proofUrl),
-                                                  child: Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                                    decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
-                                                    child: const Text('Lihat Bukti', style: TextStyle(color: AppColors.primary, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                              decoration: BoxDecoration(color: statusBg, borderRadius: BorderRadius.circular(999)),
+                                              child: Text(
+                                                statusText,
+                                                style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: statusTextColor, letterSpacing: 0.1),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+
+                                      // Rincian Struk / Kwitansi
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                                        child: Column(
+                                          children: [
+                                            if (isLunas && studentName.isNotEmpty)
+                                              receiptRow('Diterima Dari', studentName, bold: true),
+                                            receiptRow(isLunas ? 'Untuk Pembayaran' : 'Periode Tagihan', titleText, bold: true),
+                                            receiptRow('Kategori', periodText),
+                                            receiptRow('Jatuh Tempo', _formatDate(p['due_date'])),
+                                            receiptRow(isLunas ? 'Tanggal Lunas' : 'Tanggal Bayar', _formatDate(p['paid_at'])),
+                                          ],
+                                        ),
+                                      ),
+
+                                      // Garis sobek struk / kwitansi
+                                      ticketDivider(),
+
+                                      // Total & Tombol Aksi / Stempel ACC
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+                                        child: Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    isLunas ? 'TOTAL DIBAYAR' : 'TOTAL TAGIHAN',
+                                                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.1),
+                                                  ),
+                                                  const SizedBox(height: 2),
+                                                  Text(
+                                                    _rp.format(amountVal),
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 18,
+                                                      fontWeight: FontWeight.w900,
+                                                      color: isLunas ? AppColors.emerald : AppColors.charcoal,
+                                                      fontFeatures: const [FontFeature.tabularFigures()],
+                                                    ),
+                                                  ),
+                                                  if (isLunas) ...[
+                                                    const SizedBox(height: 4),
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                      decoration: BoxDecoration(
+                                                        color: AppColors.emeraldSoft,
+                                                        borderRadius: BorderRadius.circular(6),
+                                                      ),
+                                                      child: const Row(
+                                                        mainAxisSize: MainAxisSize.min,
+                                                        children: [
+                                                          Icon(Icons.check_circle_rounded, size: 12, color: AppColors.emerald),
+                                                          SizedBox(width: 4),
+                                                          Text(
+                                                            'TERVERIFIKASI ADMIN',
+                                                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.emerald),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            if (!isLunas && !isWaiting)
+                                              BouncyTap(
+                                                onTap: () => _openUploadSheet(
+                                                  paymentId: paymentIdVal,
+                                                  title: titleText,
+                                                  amount: amountVal,
+                                                ),
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                                  decoration: BoxDecoration(color: AppColors.primary, borderRadius: BorderRadius.circular(999)),
+                                                  child: const Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Icon(Icons.upload_rounded, color: Colors.white, size: 15),
+                                                      SizedBox(width: 6),
+                                                      Text('UPLOAD BUKTI', style: TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                                    ],
                                                   ),
                                                 ),
-                                              if (isWaiting) ...[
-                                                const SizedBox(width: 6),
-                                                BouncyTap(
-                                                  onTap: () => _openUploadSheet(
-                                                    paymentId: paymentIdVal,
-                                                    title: p['title']?.toString() ?? 'Tagihan',
-                                                    amount: amountVal,
-                                                  ),
-                                                  child: Container(
-                                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                                    decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
-                                                    child: const Text('Ganti', style: TextStyle(color: AppColors.lime, fontSize: 11.5, fontWeight: FontWeight.w800)),
-                                                  ),
-                                                ),
-                                              ],
-                                            ],
-                                          ),
-                                      ],
-                                    ),
-                                  ],
+                                              )
+                                            else
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 6,
+                                                alignment: WrapAlignment.end,
+                                                children: [
+                                                  if (isLunas && receiptUrl != null && receiptUrl.isNotEmpty)
+                                                    BouncyTap(
+                                                      onTap: () => _downloadReceipt(receiptUrl),
+                                                      child: Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                                        decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
+                                                        child: const Row(
+                                                          mainAxisSize: MainAxisSize.min,
+                                                          children: [
+                                                            Icon(Icons.download_rounded, color: AppColors.lime, size: 14),
+                                                            SizedBox(width: 5),
+                                                            Text('Unduh Kwitansi', style: TextStyle(color: AppColors.lime, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (proofUrl != null && proofUrl.isNotEmpty)
+                                                    BouncyTap(
+                                                      onTap: () => _showProofPreview(title: titleText, url: proofUrl),
+                                                      child: Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                                        decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(999)),
+                                                        child: const Text('Lihat Bukti', style: TextStyle(color: AppColors.primary, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                                      ),
+                                                    ),
+                                                  if (isWaiting)
+                                                    BouncyTap(
+                                                      onTap: () => _openUploadSheet(
+                                                        paymentId: paymentIdVal,
+                                                        title: titleText,
+                                                        amount: amountVal,
+                                                      ),
+                                                      child: Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                                                        decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
+                                                        child: const Text('Ganti', style: TextStyle(color: AppColors.lime, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               );
                             }),
-                            if (i < filtered.length - 1) const SizedBox(height: 10),
+                            if (i < filtered.length - 1) const SizedBox(height: 12),
                           ],
                       ],
                     ),
@@ -1760,7 +2230,7 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
 
   Future<void> _submit() async {
     if (_quoteCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tuliskan kesan pengalaman PKL Anda terlebih dahulu.')));
+      AppTopToast.error(context, 'Tuliskan kesan pengalaman PKL Anda terlebih dahulu.');
       return;
     }
     setState(() => _submitting = true);
@@ -1772,9 +2242,9 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
         _photo = null;
         _photoBytes = null;
       });
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res['message']?.toString() ?? 'Terkirim!'), backgroundColor: AppColors.emerald));
+      AppTopToast.success(context, res['message']?.toString() ?? 'Terkirim!');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString()), backgroundColor: AppColors.rose));
+      if (mounted) AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -1833,7 +2303,6 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(26),
-                      border: Border.all(color: AppColors.hairline),
                       boxShadow: AppShadows.softCard,
                     ),
                     child: Column(
@@ -1861,7 +2330,7 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                                         duration: const Duration(milliseconds: 180),
                                         child: Icon(
                                           selected ? Icons.star_rounded : Icons.star_outline_rounded,
-                                          color: selected ? AppColors.primary : AppColors.textMuted.withValues(alpha: 0.45),
+                                          color: selected ? AppColors.primary : AppColors.textMuted,
                                           size: 36,
                                         ),
                                       ),
@@ -1880,18 +2349,17 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                         ),
                         const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Divider(height: 1)),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('APA KESAN ANDA SELAMA PKL?', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.primary)),
-                              TextField(
-                                controller: _quoteCtrl,
-                                maxLines: 5,
-                                minLines: 3,
-                                decoration: const InputDecoration(hintText: 'Tuliskan pengalaman, ilmu yang didapat, atau pesan untuk Griyasoft...', border: InputBorder.none, enabledBorder: InputBorder.none, focusedBorder: InputBorder.none, filled: false, contentPadding: EdgeInsets.symmetric(vertical: 8)),
-                              ),
-                            ],
+                          padding: const EdgeInsets.all(16),
+                          child: AppTextField(
+                            controller: _quoteCtrl,
+                            label: 'APA KESAN ANDA SELAMA PKL?',
+                            requiredMark: true,
+                            prefixIcon: Icons.format_quote_rounded,
+                            hintText: 'Tulis testimoni atau pesan selama PKL di Griyasoft...',
+                            textCapitalization: TextCapitalization.sentences,
+                            minLines: 3,
+                            maxLines: 5,
+                            showCounter: true,
                           ),
                         ),
                         const Padding(padding: EdgeInsets.symmetric(horizontal: 16), child: Divider(height: 1)),
@@ -1910,7 +2378,6 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                                     decoration: BoxDecoration(
                                       color: AppColors.surfaceInput,
                                       borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(color: AppColors.hairline),
                                     ),
                                     clipBehavior: Clip.antiAlias,
                                     child: _photoBytes != null
@@ -1935,9 +2402,7 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                                               });
                                             } catch (_) {
                                               if (context.mounted) {
-                                                ScaffoldMessenger.of(context).showSnackBar(
-                                                  const SnackBar(content: Text('Gagal memilih foto dari galeri.')),
-                                                );
+                                                AppTopToast.error(context, 'Gagal memilih foto dari galeri.');
                                               }
                                             }
                                           },
@@ -2076,11 +2541,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _showPendingLockedToast(String featureName) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$featureName belum bisa dipakai sampai akun disetujui (Approved) Admin.'),
-      ),
-    );
+    AppTopToast.info(context, '$featureName belum bisa dipakai sampai akun disetujui (Approved) Admin.');
   }
 
   Widget _lockedChip() {
@@ -2176,7 +2637,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                         decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
-                                        child: const Text('MENUNGGU APPROVAL', style: TextStyle(color: AppColors.lime, fontSize: 9.5, fontWeight: FontWeight.w800, letterSpacing: 0.3)),
+                                        child: const Text('MENUNGGU APPROVAL', style: TextStyle(color: AppColors.lime, fontSize: 9.5, fontWeight: FontWeight.w800, letterSpacing: 0.1)),
                                       ),
                                     ],
                                   ],
@@ -2214,7 +2675,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(26),
-                            border: Border.all(color: AppColors.hairline),
                           ),
                           child: Column(
                             children: [
@@ -2356,7 +2816,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                       const Padding(
                         padding: EdgeInsets.only(left: 4, bottom: 8),
-                        child: Text('AKUN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: AppColors.textMuted)),
+                        child: Text('AKUN', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.1, color: AppColors.textMuted)),
                       ),
                       IosInsetGroupedList(
                         children: [
@@ -2415,13 +2875,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               MaterialPageRoute(builder: (_) => const OnboardingScreen(hasSession: true)),
                             ),
                           ),
+                          IosGroupedActionRow(
+                            leadingIcon: Icons.widgets_rounded,
+                            title: 'Preview Widget Layar Utama',
+                            subtitle: 'Lihat tampilan widget 4×2 di Home Screen HP',
+                            showChevron: true,
+                            onTap: () => _showHomeWidgetPreviewSheet(context),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 16),
 
                       const Padding(
                         padding: EdgeInsets.only(left: 4, bottom: 8),
-                        child: Text('PRESENSI & AKTIVITAS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: AppColors.textMuted)),
+                        child: Text('PRESENSI & AKTIVITAS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.1, color: AppColors.textMuted)),
                       ),
                       IosInsetGroupedList(
                         children: [
@@ -2458,7 +2925,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                       const Padding(
                         padding: EdgeInsets.only(left: 4, bottom: 8),
-                        child: Text('LAYANAN PKL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: AppColors.textMuted)),
+                        child: Text('LAYANAN PKL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.1, color: AppColors.textMuted)),
                       ),
                       IosInsetGroupedList(
                         children: [
@@ -2478,7 +2945,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             showChevron: !widget.isPending,
                             onTap: widget.isPending
                                 ? () => _showPendingLockedToast('Keuangan & Tagihan')
-                                : () => widget.onSelectTab(1),
+                                : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PaymentsScreen())),
                           ),
                           IosGroupedActionRow(
                             leadingIcon: Icons.star_outline_rounded,
@@ -2500,7 +2967,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           decoration: BoxDecoration(
                             color: AppColors.roseSoft,
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: AppColors.rose.withValues(alpha: 0.22)),
                           ),
                           alignment: Alignment.center,
                           child: const Row(
@@ -2673,71 +3139,36 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       borderRadius: 32,
                       padding: const EdgeInsets.fromLTRB(18, 6, 18, 22),
                       child: Container(
-                        padding: const EdgeInsets.all(15),
+                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(color: AppColors.lime, borderRadius: BorderRadius.circular(26)),
                         child: Row(
                           children: [
                             UserAvatarView(
                               size: 62,
                               gender: genderRaw,
-                              borderColor: AppColors.charcoal,
-                              borderWidth: 2.2,
+                              borderColor: Colors.white,
+                              borderWidth: 2.5,
                               showEditBadge: true,
                               onTap: () => showAvatarPickerSheet(context, gender: genderRaw),
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 14),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(rawName.isEmpty ? '-' : rawName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.charcoal, fontSize: 16.5, fontWeight: FontWeight.w900)),
-                                  Text(email, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.charcoalSoft, fontSize: 12, fontWeight: FontWeight.w600)),
-                                  const SizedBox(height: 6),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                        decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
-                                        child: Text(
-                                          isApproved ? 'STATUS AKTIF' : 'MENUNGGU APPROVAL',
-                                          style: const TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800),
-                                        ),
-                                      ),
-                                      BouncyTap(
-                                        onTap: () => showAvatarPickerSheet(context, gender: genderRaw),
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-                                          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(999)),
-                                          child: const Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(Icons.edit_rounded, size: 11, color: AppColors.charcoal),
-                                              SizedBox(width: 4),
-                                              Text('Ganti Avatar', style: TextStyle(color: AppColors.charcoal, fontSize: 10, fontWeight: FontWeight.w800)),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                                  Text(rawName.isEmpty ? '-' : rawName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.charcoal, fontSize: 17, fontWeight: FontWeight.w900)),
+                                  const SizedBox(height: 1),
+                                  Text(email, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.charcoalSoft, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
+                                    child: Text(
+                                      isApproved ? 'STATUS AKTIF' : 'MENUNGGU APPROVAL',
+                                      style: const TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800),
+                                    ),
                                   ),
                                 ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 64,
-                              height: 58,
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: const CharacterIllustration(
-                                assetPath: 'assets/characters/profile.svg',
-                                onBlueSurface: false,
-                                fallbackIcon: Icons.person_rounded,
                               ),
                             ),
                           ],
@@ -2752,20 +3183,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         children: [
                           const Padding(
                             padding: EdgeInsets.only(left: 4, bottom: 8),
-                            child: Text('BIODATA & INFORMASI PKL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.8, color: AppColors.textMuted)),
+                            child: Text('BIODATA PKL', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.1, color: AppColors.textMuted)),
                           ),
                           IosInsetGroupedList(
                             children: [
-                              IosGroupedActionRow(title: 'Sekolah / Instansi', trailingText: schoolName.isEmpty ? '-' : schoolName),
+                              IosGroupedActionRow(title: 'Sekolah', trailingText: schoolName.isEmpty ? '-' : schoolName),
                               IosGroupedActionRow(title: 'Jenis Kelamin', trailingText: genderLabel),
-                              IosGroupedActionRow(title: 'Program Keahlian', trailingText: _formatMajor(majorName)),
+                              IosGroupedActionRow(title: 'Jurusan', trailingText: _formatMajor(majorName)),
                               IosGroupedActionRow(title: 'Masa PKL', trailingText: periodLabel),
-                              IosGroupedActionRow(title: 'Mentor Pembimbing', trailingText: student?['mentor']?.toString() ?? 'Menunggu penugasan'),
-                              IosGroupedActionRow(title: 'Fasilitas Laptop', trailingText: hasLaptop ? 'Membawa Sendiri' : 'Pinjam Kantor', trailingColor: AppColors.primary),
+                              IosGroupedActionRow(title: 'Mentor', trailingText: student?['mentor']?.toString() ?? 'Belum ditentukan'),
+                              IosGroupedActionRow(title: 'Laptop', trailingText: hasLaptop ? 'Membawa Sendiri' : 'Pinjam Kantor', trailingColor: AppColors.primary),
                               IosGroupedActionRow(title: 'Tempat Tinggal', trailingText: isBoarding ? 'Kos / Boarding' : 'Reguler / PP'),
                               IosGroupedActionRow(title: 'Lokasi Kantor', trailingText: _schedule?['name']?.toString() ?? 'Griyasoft HQ'),
                               IosGroupedActionRow(
-                                title: 'Status PKL',
+                                title: 'Status',
                                 trailingWidget: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                                   decoration: BoxDecoration(
@@ -2773,7 +3204,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
-                                    isApproved ? 'STATUS AKTIF' : 'MENUNGGU APPROVAL',
+                                    isApproved ? 'AKTIF' : 'PENDING',
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w800,
@@ -2784,36 +3215,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 14),
-
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: AppColors.amberSoft,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: AppColors.amber.withValues(alpha: 0.3)),
-                            ),
-                            child: const Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(Icons.warning_amber_rounded, color: AppColors.amber, size: 20),
-                                SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text('Pemberitahuan Data', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: Color(0xFF92400E))),
-                                      SizedBox(height: 2),
-                                      Text(
-                                        'Jika terdapat kesalahan data pada profil Anda, silakan hubungi Mentor pembimbing atau Admin untuk melakukan pembaruan data sistem.',
-                                        style: TextStyle(fontSize: 11.5, color: Color(0xFF92400E), height: 1.4),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -2823,4 +3224,106 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
     );
   }
+}
+
+void _showHomeWidgetPreviewSheet(BuildContext context) {
+  var stateIdx = 0;
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (ctx) => StatefulBuilder(
+      builder: (_, setModalState) {
+        final hasIn = stateIdx >= 1;
+        final hasOut = stateIdx == 2;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Preview Widget Home Screen',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Tampilan 1:1 widget 4×2 dan 2×2 di layar utama HP Android.',
+                  style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                ),
+                const SizedBox(height: 14),
+                AppSegmentedFilter<int>(
+                  value: stateIdx,
+                  options: const [
+                    AppSelectOption(value: 0, label: 'Belum Absen'),
+                    AppSelectOption(value: 1, label: 'Sudah Masuk'),
+                    AppSelectOption(value: 2, label: 'Selesai'),
+                  ],
+                  onChanged: (v) => setModalState(() => stateIdx = v),
+                ),
+                const SizedBox(height: 14),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0B1220),
+                      borderRadius: BorderRadius.circular(28),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Column(
+                      children: [
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('PRESENSI 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
+                        ),
+                        const SizedBox(height: 8),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: GriyasoftHomeWidgetCard(
+                            hasCheckedIn: hasIn,
+                            hasCheckedOut: hasOut,
+                            hasTodayJournal: stateIdx == 2,
+                            checkInTime: hasIn ? '07:45' : null,
+                            checkOutTime: hasOut ? '17:02' : null,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('PRESENSI MINI 2×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
+                        ),
+                        const SizedBox(height: 8),
+                        GriyasoftHomeWidgetSmallCard(
+                          hasCheckedIn: hasIn,
+                          hasCheckedOut: hasOut,
+                          checkInTime: hasIn ? '07:45' : null,
+                        ),
+                        const SizedBox(height: 16),
+                        const Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text('JURNAL HARIAN 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
+                        ),
+                        const SizedBox(height: 8),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: GriyasoftJournalWidgetCard(
+                            hasTodayJournal: stateIdx == 2,
+                            journalsCount: stateIdx == 2 ? 12 : 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
+  );
 }
