@@ -54,6 +54,11 @@ class DashboardScreenState extends State<DashboardScreen> {
     _notifTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       if (mounted) _pollNotifications();
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 800), () {
+        if (mounted) NotificationService.instance.requestPermissionSafely();
+      });
+    });
     _loadAll();
   }
 

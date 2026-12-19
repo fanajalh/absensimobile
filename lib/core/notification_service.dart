@@ -11,13 +11,15 @@ class NotificationService {
   static final NotificationService instance = NotificationService._();
 
   static const _channelId = 'griyasoft_pkl_main';
-  static const _channelName = 'Griyasoft PKL Notifikasi';
+  static const _channelName = 'Griyasoft Notifikasi';
   static const _channelDesc = 'Pengingat absen & status verifikasi jurnal/pembayaran';
   static const _lastNotifKey = 'gs_last_seen_notif_id';
+  static const _smallIcon = 'ic_stat_griyasoft';
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   bool _initialized = false;
+  bool _permissionRequested = false;
 
   bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -28,16 +30,24 @@ class NotificationService {
       tz.initializeTimeZones();
       tz.setLocalLocation(tz.getLocation('Asia/Jakarta'));
 
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const androidInit = AndroidInitializationSettings(_smallIcon);
       const initSettings = InitializationSettings(android: androidInit);
       await _plugin.initialize(initSettings);
-
-      if (_isAndroid) {
-        final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-        await androidImpl?.requestNotificationsPermission();
-      }
     } catch (_) {
       _initialized = false;
+    }
+  }
+
+  /// Must only be called AFTER Activity / first Flutter frame is attached.
+  Future<void> requestPermissionSafely() async {
+    if (_permissionRequested || !_isAndroid) return;
+    _permissionRequested = true;
+    try {
+      await init();
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await androidImpl?.requestNotificationsPermission();
+    } catch (_) {
+      _permissionRequested = false;
     }
   }
 
@@ -49,7 +59,7 @@ class NotificationService {
         channelDescription: _channelDesc,
         importance: Importance.high,
         priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
+        icon: _smallIcon,
       ),
     );
   }
@@ -74,8 +84,11 @@ class NotificationService {
   /// Syncs unread server notifications and triggers system notifications for unseen items.
   Future<void> processIncomingServerNotifications(List<dynamic> items) async {
     if (kIsWeb || items.isEmpty) return;
-    final rawLast = await _storage.read(key: _lastNotifKey);
-    final lastSeenId = int.tryParse(rawLast ?? '') ?? 0;
+    int lastSeenId = 0;
+    try {
+      final rawLast = await _storage.read(key: _lastNotifKey);
+      lastSeenId = int.tryParse(rawLast ?? '') ?? 0;
+    } catch (_) {}
 
     var maxId = lastSeenId;
     final toPop = <Map<String, dynamic>>[];
@@ -91,14 +104,15 @@ class NotificationService {
     }
 
     if (maxId > lastSeenId) {
-      await _storage.write(key: _lastNotifKey, value: maxId.toString());
+      try {
+        await _storage.write(key: _lastNotifKey, value: maxId.toString());
+      } catch (_) {}
     }
 
-    // Show up to 3 newest unseen notifications on device
     for (final n in toPop.take(3)) {
       await showServerNotification(
         id: 2000 + (ApiService.asInt(n['id']) % 50000),
-        title: n['title']?.toString() ?? 'Griyasoft PKL',
+        title: n['title']?.toString() ?? 'Griyasoft',
         body: n['body']?.toString() ?? '',
       );
     }

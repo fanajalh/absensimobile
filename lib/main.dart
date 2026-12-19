@@ -4,14 +4,12 @@ import 'package:flutter/material.dart';
 
 import 'core/api_service.dart';
 import 'core/avatar_store.dart';
-import 'core/notification_service.dart';
 import 'core/theme.dart';
 import 'core/widgets.dart';
 import 'screens/onboarding_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  NotificationService.instance.init();
   runApp(const GriyasoftAbsensiApp());
 }
 
@@ -57,19 +55,24 @@ class _SplashGateState extends State<_SplashGate> {
   }
 
   Future<void> _checkSession() async {
-    final results = await Future.wait([
-      ApiService.instance.hasAnySession(),
-      AvatarStore.instance.load(),
-      CharacterIllustration.precache(const [
-        'assets/characters/welcome.svg',
-        'assets/characters/location.svg',
-        'assets/characters/journal.svg',
-        'assets/characters/ready.svg',
-        'assets/characters/login.svg',
-      ]),
-    ]);
+    bool hasSession = false;
+    try {
+      final results = await Future.wait<Object?>([
+        ApiService.instance.hasAnySession().catchError((_) => false),
+        AvatarStore.instance.load().catchError((_) {}),
+        CharacterIllustration.precache(const [
+          'assets/characters/welcome.svg',
+          'assets/characters/location.svg',
+          'assets/characters/journal.svg',
+          'assets/characters/ready.svg',
+          'assets/characters/login.svg',
+        ]).catchError((_) {}),
+      ]);
+      hasSession = results[0] == true;
+    } catch (_) {
+      hasSession = false;
+    }
     if (!mounted) return;
-    final hasSession = results[0] as bool;
     // Tester mode: selalu tampilkan Onboarding setiap kali aplikasi dibuka
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(builder: (_) => OnboardingScreen(hasSession: hasSession)),
