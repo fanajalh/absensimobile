@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -3228,6 +3229,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
 void _showHomeWidgetPreviewSheet(BuildContext context) {
   var stateIdx = 0;
+  var busy = false;
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -3238,9 +3240,44 @@ void _showHomeWidgetPreviewSheet(BuildContext context) {
       builder: (_, setModalState) {
         final hasIn = stateIdx >= 1;
         final hasOut = stateIdx == 2;
+
+        Future<void> handleRefresh() async {
+          if (busy) return;
+          if (kIsWeb) {
+            AppTopToast.info(ctx, 'Sinkronisasi widget hanya tersedia di aplikasi Android.');
+            return;
+          }
+          setModalState(() => busy = true);
+          final ok = await HomeWidgetService.instance.refreshLastWidget();
+          if (!ctx.mounted) return;
+          setModalState(() => busy = false);
+          if (ok) {
+            AppTopToast.success(ctx, 'Semua widget layar utama berhasil diperbarui.');
+          } else {
+            AppTopToast.info(ctx, 'Buka Beranda dulu agar data widget tersinkron.');
+          }
+        }
+
+        Future<void> handlePin(String provider, String label) async {
+          if (busy) return;
+          if (kIsWeb) {
+            AppTopToast.info(ctx, 'Pasang widget hanya tersedia di aplikasi Android.');
+            return;
+          }
+          setModalState(() => busy = true);
+          final ok = await HomeWidgetService.instance.requestPinWidget(provider);
+          if (!ctx.mounted) return;
+          setModalState(() => busy = false);
+          if (ok) {
+            AppTopToast.success(ctx, 'Konfirmasi pemasangan $label di layar utama HP.');
+          } else {
+            AppTopToast.info(ctx, 'Launcher HP tidak mendukung pin otomatis. Tekan lama layar utama → Widget → Griyasoft.');
+          }
+        }
+
         return SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3274,50 +3311,79 @@ void _showHomeWidgetPreviewSheet(BuildContext context) {
                     ),
                     child: SingleChildScrollView(
                       child: Column(
-                      children: [
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text('PRESENSI 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                        ),
-                        const SizedBox(height: 8),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: GriyasoftHomeWidgetCard(
+                        children: [
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text('PRESENSI 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
+                          ),
+                          const SizedBox(height: 8),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: GriyasoftHomeWidgetCard(
+                              hasCheckedIn: hasIn,
+                              hasCheckedOut: hasOut,
+                              hasTodayJournal: stateIdx == 2,
+                              checkInTime: hasIn ? '07:45' : null,
+                              checkOutTime: hasOut ? '17:02' : null,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text('PRESENSI MINI 2×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
+                          ),
+                          const SizedBox(height: 8),
+                          GriyasoftHomeWidgetSmallCard(
                             hasCheckedIn: hasIn,
                             hasCheckedOut: hasOut,
-                            hasTodayJournal: stateIdx == 2,
                             checkInTime: hasIn ? '07:45' : null,
-                            checkOutTime: hasOut ? '17:02' : null,
                           ),
-                        ),
-                        const SizedBox(height: 16),
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text('PRESENSI MINI 2×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                        ),
-                        const SizedBox(height: 8),
-                        GriyasoftHomeWidgetSmallCard(
-                          hasCheckedIn: hasIn,
-                          hasCheckedOut: hasOut,
-                          checkInTime: hasIn ? '07:45' : null,
-                        ),
-                        const SizedBox(height: 16),
-                        const Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text('JURNAL HARIAN 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                        ),
-                        const SizedBox(height: 8),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: GriyasoftJournalWidgetCard(
-                            hasTodayJournal: stateIdx == 2,
-                            journalsCount: stateIdx == 2 ? 12 : 11,
+                          const SizedBox(height: 16),
+                          const Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text('JURNAL HARIAN 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 8),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: GriyasoftJournalWidgetCard(
+                              hasTodayJournal: stateIdx == 2,
+                              journalsCount: stateIdx == 2 ? 12 : 11,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    _WidgetActionChip(
+                      icon: Icons.refresh_rounded,
+                      label: busy ? 'Menyinkron...' : 'Refresh',
+                      dark: true,
+                      onTap: handleRefresh,
+                    ),
+                    _WidgetActionChip(
+                      icon: Icons.add_to_home_screen_rounded,
+                      label: 'Pasang 4×2',
+                      onTap: () => handlePin(HomeWidgetService.androidMainProvider, 'Presensi 4×2'),
+                    ),
+                    _WidgetActionChip(
+                      icon: Icons.widgets_rounded,
+                      label: 'Pasang 2×2',
+                      onTap: () => handlePin(HomeWidgetService.androidSmallProvider, 'Mini 2×2'),
+                    ),
+                    _WidgetActionChip(
+                      icon: Icons.menu_book_rounded,
+                      label: 'Pasang Jurnal',
+                      onTap: () => handlePin(HomeWidgetService.androidJournalProvider, 'Jurnal 4×2'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -3326,4 +3392,49 @@ void _showHomeWidgetPreviewSheet(BuildContext context) {
       },
     ),
   );
+}
+
+class _WidgetActionChip extends StatelessWidget {
+  const _WidgetActionChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.dark = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = dark ? AppColors.charcoal : AppColors.surfaceSoft;
+    final fg = dark ? AppColors.lime : AppColors.primary;
+    return BouncyTap(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: fg),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: dark ? Colors.white : AppColors.charcoal,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

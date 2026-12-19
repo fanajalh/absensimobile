@@ -3,13 +3,9 @@ package id.griyasoft.griyasoft_absensi
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.view.View
-import android.widget.RemoteViews
-import es.antonborri.home_widget.HomeWidgetLaunchIntent
+import android.os.Bundle
+import es.antonborri.home_widget.HomeWidgetPlugin
 import es.antonborri.home_widget.HomeWidgetProvider
-import java.io.File
 
 class GriyasoftJournalWidgetProvider : HomeWidgetProvider() {
     override fun onUpdate(
@@ -18,29 +14,27 @@ class GriyasoftJournalWidgetProvider : HomeWidgetProvider() {
         appWidgetIds: IntArray,
         widgetData: SharedPreferences,
     ) {
-        appWidgetIds.forEach { widgetId ->
-            val views = RemoteViews(context.packageName, R.layout.griyasoft_widget).apply {
-                val pendingIntent = HomeWidgetLaunchIntent.getActivity(
-                    context,
-                    MainActivity::class.java,
-                    Uri.parse("griyasoft://journal"),
-                )
-                setOnClickPendingIntent(R.id.widget_root, pendingIntent)
+        GriyasoftWidgetHelper.updateImageWidget(
+            context = context,
+            appWidgetManager = appWidgetManager,
+            appWidgetIds = appWidgetIds,
+            widgetData = widgetData,
+            layoutResId = R.layout.griyasoft_widget_journal,
+            rootViewId = R.id.widget_journal_root,
+            imageViewId = R.id.widget_journal_image,
+            fallbackViewId = R.id.widget_journal_fallback,
+            dataKey = "widget_image_journal",
+            launchUri = "griyasoft://journal",
+        )
+    }
 
-                val imagePath = widgetData.getString("widget_image_journal", null)
-                if (!imagePath.isNullOrEmpty()) {
-                    val file = File(imagePath)
-                    if (file.exists()) {
-                        val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                        if (bitmap != null) {
-                            setImageViewBitmap(R.id.widget_image, bitmap)
-                            setViewVisibility(R.id.widget_image, View.VISIBLE)
-                            setViewVisibility(R.id.widget_fallback, View.GONE)
-                        }
-                    }
-                }
-            }
-            appWidgetManager.updateAppWidget(widgetId, views)
-        }
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        onUpdate(context, appWidgetManager, intArrayOf(appWidgetId), HomeWidgetPlugin.getData(context))
     }
 }

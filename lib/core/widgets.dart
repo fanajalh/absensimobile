@@ -184,6 +184,33 @@ class CharacterIllustration extends StatefulWidget {
 
   static final Map<String, String> _svgCache = {};
 
+  /// Loads and caches the raw SVG string for an asset path.
+  static Future<String?> loadRawSvg(String assetPath) async {
+    final cached = _svgCache[assetPath];
+    if (cached != null) return cached;
+    try {
+      final raw = await rootBundle.loadString(assetPath);
+      _svgCache[assetPath] = raw;
+      return raw;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Applies Griyasoft brand color tinting identically for in-app and home widgets.
+  static String applyBrandTint(String raw, {bool onBlueSurface = false, String? accentHex}) {
+    final targetHex = accentHex ?? (onBlueSurface ? '#C8FF3E' : '#0A74FF');
+    var out = raw
+        .replaceAll(RegExp(r'var\(--primary-svg-color\)', caseSensitive: false), targetHex)
+        .replaceAll(RegExp(r'#6C63FF', caseSensitive: false), targetHex)
+        .replaceAll(RegExp(r'#407BFF', caseSensitive: false), targetHex)
+        .replaceAll(RegExp(r'#2563EB', caseSensitive: false), targetHex);
+    if (targetHex.toUpperCase() != '#0A74FF') {
+      out = out.replaceAll(RegExp(r'#0A74FF', caseSensitive: false), targetHex);
+    }
+    return out;
+  }
+
   /// Preload a batch of character SVGs into memory so transitions are instantaneous.
   static Future<void> precache(List<String> paths) async {
     for (final path in paths) {
@@ -247,18 +274,11 @@ class _CharacterIllustrationState extends State<CharacterIllustration> {
     }
   }
 
-  String _applyBrandTint(String raw) {
-    final targetHex = widget.accentHex ?? (widget.onBlueSurface ? '#C8FF3E' : '#0A74FF');
-    var out = raw
-        .replaceAll(RegExp(r'var\(--primary-svg-color\)', caseSensitive: false), targetHex)
-        .replaceAll(RegExp(r'#6C63FF', caseSensitive: false), targetHex)
-        .replaceAll(RegExp(r'#407BFF', caseSensitive: false), targetHex)
-        .replaceAll(RegExp(r'#2563EB', caseSensitive: false), targetHex);
-    if (targetHex.toUpperCase() != '#0A74FF') {
-      out = out.replaceAll(RegExp(r'#0A74FF', caseSensitive: false), targetHex);
-    }
-    return out;
-  }
+  String _applyBrandTint(String raw) => CharacterIllustration.applyBrandTint(
+        raw,
+        onBlueSurface: widget.onBlueSurface,
+        accentHex: widget.accentHex,
+      );
 
   @override
   Widget build(BuildContext context) {

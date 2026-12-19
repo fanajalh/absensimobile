@@ -3,40 +3,60 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="2dp">
+    android:padding="0dp">
 
     <ImageView
         android:id="@+id/widget_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:contentDescription="Griyasoft PKL"
+        android:contentDescription="Griyasoft Presensi"
         android:scaleType="fitCenter"
         android:visibility="gone" />
 
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/widget_fallback"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="@drawable/griyasoft_widget_bg"
-        android:gravity="center_vertical"
-        android:orientation="vertical"
-        android:padding="14dp">
+        android:padding="10dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="GRIYASOFT PKL"
-            android:textColor="#C8FF3E"
-            android:textSize="11sp"
-            android:textStyle="bold" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/griyasoft_widget_lime_bg"
+            android:gravity="center_vertical"
+            android:orientation="vertical"
+            android:padding="14dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="Ketuk untuk cek status &amp; absen hari ini"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/griyasoft_widget_pill_dark"
+                android:paddingLeft="9dp"
+                android:paddingTop="3dp"
+                android:paddingRight="9dp"
+                android:paddingBottom="3dp"
+                android:text="GRIYASOFT PRESENSI"
+                android:textColor="#C8FF3E"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Waktunya Absen!"
+                android:textColor="#121316"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Ketuk untuk buka aplikasi &amp; sinkronkan"
+                android:textColor="#CC121316"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

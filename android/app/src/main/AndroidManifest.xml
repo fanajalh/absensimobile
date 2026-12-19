@@ -85,7 +85,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/griyasoft_widget_info" />
+                android:resource="@xml/griyasoft_widget_journal_info" />
         </receiver>
     </application>
     <!-- Required to query activities that can process text, see:
