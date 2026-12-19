@@ -1273,7 +1273,7 @@ class _AppOptionSheetState<T> extends State<_AppOptionSheet<T>> {
             maxHeight: MediaQuery.sizeOf(context).height * 0.78,
           ),
           child: Container(
-            padding: EdgeInsets.fromLTRB(18, 12, 18, bottomPad > 0 ? bottomPad + 10 : 18),
+            padding: EdgeInsets.fromLTRB(14, 12, 14, bottomPad > 0 ? bottomPad + 10 : 18),
             decoration: const BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -2065,9 +2065,11 @@ class _CharacterRefreshIndicatorState extends State<CharacterRefreshIndicator>
                       final isVisible = refreshing || offset > 2.0;
                       if (!isVisible) return const SizedBox.shrink();
 
+                      final safeTop = MediaQuery.paddingOf(context).top;
+                      final restingTop = safeTop + 26.0;
                       final topOffset = refreshing
-                          ? 14.0
-                          : (-42.0 + progress * 56.0).clamp(-42.0, 22.0);
+                          ? restingTop
+                          : (-42.0 + progress * (restingTop + 42.0)).clamp(-42.0, restingTop + 6.0);
 
                       return Align(
                         alignment: Alignment.topCenter,
@@ -2505,16 +2507,8 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
     super.dispose();
   }
 
-  String _formatTodayIndo(DateTime dt) {
-    const days = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
-    const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-    return '${days[dt.weekday]}, ${dt.day} ${months[dt.month]} ${dt.year}';
-  }
-
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final hhmm = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} WIB';
     final topPad = MediaQuery.paddingOf(context).top;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
@@ -2635,71 +2629,6 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
                           height: 1.45,
                         ),
                       ),
-                      const SizedBox(height: 26),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(18),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Column(
-                          children: [
-                            _SuccessDetailRow(
-                              label: 'Jenis Presensi',
-                              value: widget.isCheckOut ? 'Absen Pulang' : 'Absen Masuk',
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 11),
-                              child: Divider(height: 1),
-                            ),
-                            _SuccessDetailRow(
-                              label: 'Waktu Tercatat',
-                              value: hhmm,
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 11),
-                              child: Divider(height: 1),
-                            ),
-                            _SuccessDetailRow(
-                              label: 'Tanggal',
-                              value: _formatTodayIndo(now),
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 11),
-                              child: Divider(height: 1),
-                            ),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                const Text(
-                                  'Status',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppColors.textMuted,
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: widget.isLate ? AppColors.amberSoft : AppColors.emeraldSoft,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    widget.isLate ? 'TERLAMBAT' : 'TEPAT WAKTU',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w800,
-                                      color: widget.isLate ? AppColors.amber : AppColors.emerald,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -2734,39 +2663,182 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
   }
 }
 
-class _SuccessDetailRow extends StatelessWidget {
-  const _SuccessDetailRow({required this.label, required this.value});
-  final String label;
-  final String value;
+/// Fullscreen zoomable photo viewer for attendance, journal, leave, and payment photos.
+Future<void> showFullScreenImageViewer(
+  BuildContext context, {
+  String? imageUrl,
+  Uint8List? imageBytes,
+  String? title,
+  String? subtitle,
+}) async {
+  final hasUrl = imageUrl != null && imageUrl.trim().isNotEmpty;
+  final hasBytes = imageBytes != null && imageBytes.isNotEmpty;
+  if (!hasUrl && !hasBytes) return;
+
+  await Navigator.of(context, rootNavigator: true).push<void>(
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierColor: Colors.black.withValues(alpha: 0.94),
+      transitionDuration: const Duration(milliseconds: 220),
+      reverseTransitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (ctx, _, _) => _FullScreenImagePage(
+        imageUrl: hasUrl ? imageUrl.trim() : null,
+        imageBytes: hasBytes ? imageBytes : null,
+        title: title,
+        subtitle: subtitle,
+      ),
+      transitionsBuilder: (_, anim, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
+        child: child,
+      ),
+    ),
+  );
+}
+
+class _FullScreenImagePage extends StatelessWidget {
+  const _FullScreenImagePage({
+    this.imageUrl,
+    this.imageBytes,
+    this.title,
+    this.subtitle,
+  });
+
+  final String? imageUrl;
+  final Uint8List? imageBytes;
+  final String? title;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: AppColors.textMuted,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.end,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              color: AppColors.charcoal,
+    final topPad = MediaQuery.paddingOf(context).top;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: InteractiveViewer(
+              minScale: 1.0,
+              maxScale: 4.5,
+              child: imageBytes != null
+                  ? Image.memory(
+                      imageBytes!,
+                      fit: BoxFit.contain,
+                      width: double.infinity,
+                      height: double.infinity,
+                    )
+                  : Image.network(
+                      imageUrl!,
+                      fit: BoxFit.contain,
+                      width: double.infinity,
+                      height: double.infinity,
+                      loadingBuilder: (_, child, progress) {
+                        if (progress == null) return child;
+                        return const Center(
+                          child: AppLoadingIndicator(color: AppColors.lime),
+                        );
+                      },
+                      errorBuilder: (_, _, _) => const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),
+                          SizedBox(height: 10),
+                          Text(
+                            'Gagal memuat foto',
+                            style: TextStyle(color: Colors.white70, fontSize: 13.5, fontWeight: FontWeight.w600),
+                          ),
+                        ],
+                      ),
+                    ),
             ),
           ),
-        ),
-      ],
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(16, topPad + 10, 16, 14),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.72),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (title != null && title!.trim().isNotEmpty)
+                          Text(
+                            title!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        if (subtitle != null && subtitle!.trim().isNotEmpty)
+                          Text(
+                            subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  BouncyTap(
+                    onTap: () => Navigator.of(context).pop(),
+                    child: Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: bottomPad > 0 ? bottomPad + 14 : 20,
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text(
+                  'Cubit untuk memperbesar foto',
+                  style: TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -9,7 +8,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../core/api_service.dart';
 import '../core/avatar_store.dart';
-import '../core/home_widget_service.dart';
+import '../core/notification_service.dart';
 import '../core/theme.dart';
 import '../core/update_checker.dart';
 import '../core/widgets.dart';
@@ -56,19 +55,31 @@ class _AttendanceMapScreenState extends State<AttendanceMapScreen> {
     if (_locating) return;
     setState(() => _locating = true);
     try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) {
+        if (mounted) AppTopToast.error(context, 'GPS HP tidak aktif. Aktifkan lokasi terlebih dahulu.');
+        return;
+      }
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
       }
       if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (mounted) AppTopToast.error(context, 'Izin lokasi belum diaktifkan.');
         return;
       }
       final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      ).timeout(const Duration(seconds: 6));
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.best),
+      ).timeout(const Duration(seconds: 12));
       if (!mounted) return;
+      if (pos.isMocked) {
+        setState(() => _position = null);
+        AppTopToast.error(context, 'Fake GPS terdeteksi. Matikan aplikasi mock location.');
+        return;
+      }
       setState(() => _position = pos);
     } catch (_) {
+      if (mounted) AppTopToast.error(context, 'Gagal mendapatkan lokasi GPS yang akurat.');
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -76,13 +87,16 @@ class _AttendanceMapScreenState extends State<AttendanceMapScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final officeLat = ApiService.asDouble(widget.schedule?['latitude']) ?? -7.39;
-    final officeLng = ApiService.asDouble(widget.schedule?['longitude']) ?? 109.69;
+    final officeLat = ApiService.asDouble(widget.schedule?['latitude']);
+    final officeLng = ApiService.asDouble(widget.schedule?['longitude']);
+    final hasOffice = officeLat != null && officeLng != null;
     final radiusMeters = ApiService.asDouble(widget.schedule?['radius_meters']) ?? 100.0;
-    final officePoint = LatLng(officeLat, officeLng);
+    final officePoint = hasOffice
+        ? LatLng(officeLat, officeLng)
+        : (_position != null ? LatLng(_position!.latitude, _position!.longitude) : const LatLng(-7.4, 109.7));
 
     double? dist;
-    if (_position != null) {
+    if (_position != null && hasOffice) {
       dist = Geolocator.distanceBetween(
         _position!.latitude,
         _position!.longitude,
@@ -92,9 +106,11 @@ class _AttendanceMapScreenState extends State<AttendanceMapScreen> {
     }
     final hasGps = dist != null;
     final inRadius = hasGps && dist <= radiusMeters;
-    final distLabel = !hasGps
-        ? (_locating ? 'Mencari GPS...' : 'GPS Off')
-        : (dist >= 1000 ? '${(dist / 1000).toStringAsFixed(1)} km' : '${dist.round()} m');
+    final distLabel = !hasOffice
+        ? 'Lokasi kantor belum diatur'
+        : (!hasGps
+            ? (_locating ? 'Mencari GPS...' : 'GPS Off')
+            : (dist >= 1000 ? '${(dist / 1000).toStringAsFixed(1)} km' : '${dist.round()} m'));
 
     return Scaffold(
       appBar: AppBar(title: const Text('Peta Lokasi Kantor')),
@@ -548,14 +564,38 @@ class _LeaveScreenState extends State<LeaveScreen> {
                                         ),
                                         if (attUrl.isNotEmpty) ...[
                                           const SizedBox(height: 10),
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(14),
-                                            child: Image.network(
-                                              attUrl,
-                                              height: 120,
-                                              width: double.infinity,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                          GestureDetector(
+                                            onTap: () => showFullScreenImageViewer(
+                                              context,
+                                              imageUrl: attUrl,
+                                              title: 'Lampiran ${item['status'] ?? 'Izin'}',
+                                              subtitle: item['date']?.toString(),
+                                            ),
+                                            child: ClipRRect(
+                                              borderRadius: BorderRadius.circular(14),
+                                              child: Stack(
+                                                children: [
+                                                  Image.network(
+                                                    attUrl,
+                                                    height: 130,
+                                                    width: double.infinity,
+                                                    fit: BoxFit.cover,
+                                                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                                  ),
+                                                  Positioned(
+                                                    right: 8,
+                                                    bottom: 8,
+                                                    child: Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                                      decoration: BoxDecoration(
+                                                        color: AppColors.charcoal.withValues(alpha: 0.78),
+                                                        borderRadius: BorderRadius.circular(999),
+                                                      ),
+                                                      child: const Icon(Icons.fullscreen_rounded, size: 15, color: AppColors.lime),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ],
@@ -1424,7 +1464,7 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: AppSpacing.maxContentWidth),
                 child: Container(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 22),
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -1547,7 +1587,13 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             if (!ctx.mounted) return;
                             Navigator.pop(ctx);
                             if (!mounted) return;
-                            AppTopToast.success(context, res['message']?.toString() ?? 'Bukti terkirim!');
+                            final msg = res['message']?.toString() ?? 'Bukti pembayaran terkirim!';
+                            AppTopToast.success(context, msg);
+                            NotificationService.instance.showServerNotification(
+                              id: 3003,
+                              title: 'Bukti Pembayaran Terkirim ✓',
+                              body: '$title · Menunggu verifikasi Admin Griyasoft.',
+                            );
                             _load(showFullLoader: false);
                           } catch (e) {
                             if (ctx.mounted) setSheetState(() => uploading = false);
@@ -1570,40 +1616,11 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
   }
 
   void _showProofPreview({required String title, required String url}) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(child: Text('Bukti · $title', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15))),
-                  IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close_rounded)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(16),
-                child: AspectRatio(
-                  aspectRatio: 1,
-                  child: Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => const Center(child: Text('Gagal memuat foto bukti')),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    showFullScreenImageViewer(
+      context,
+      imageUrl: url,
+      title: 'Bukti · $title',
+      subtitle: 'Bukti transfer pembayaran',
     );
   }
 
@@ -2373,17 +2390,26 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                               const SizedBox(height: 10),
                               Row(
                                 children: [
-                                  Container(
-                                    width: 58,
-                                    height: 58,
-                                    decoration: BoxDecoration(
-                                      color: AppColors.surfaceInput,
-                                      borderRadius: BorderRadius.circular(16),
+                                  GestureDetector(
+                                    onTap: _photoBytes != null
+                                        ? () => showFullScreenImageViewer(
+                                              context,
+                                              imageBytes: _photoBytes,
+                                              title: 'Foto Testimoni',
+                                            )
+                                        : null,
+                                    child: Container(
+                                      width: 58,
+                                      height: 58,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.surfaceInput,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      clipBehavior: Clip.antiAlias,
+                                      child: _photoBytes != null
+                                          ? Image.memory(_photoBytes!, fit: BoxFit.cover)
+                                          : const Icon(Icons.image_outlined, color: AppColors.textMuted),
                                     ),
-                                    clipBehavior: Clip.antiAlias,
-                                    child: _photoBytes != null
-                                        ? Image.memory(_photoBytes!, fit: BoxFit.cover)
-                                        : const Icon(Icons.image_outlined, color: AppColors.textMuted),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -2873,15 +2899,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             title: 'Panduan Aplikasi',
                             showChevron: true,
                             onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(builder: (_) => const OnboardingScreen(hasSession: true)),
+                              MaterialPageRoute(builder: (_) => const OnboardingScreen(hasSession: true, isReplay: true)),
                             ),
-                          ),
-                          IosGroupedActionRow(
-                            leadingIcon: Icons.widgets_rounded,
-                            title: 'Preview Widget Layar Utama',
-                            subtitle: 'Lihat tampilan widget 4×2 di Home Screen HP',
-                            showChevron: true,
-                            onTap: () => _showHomeWidgetPreviewSheet(context),
                           ),
                         ],
                       ),
@@ -3222,218 +3241,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ],
                 ),
               ),
-      ),
-    );
-  }
-}
-
-void _showHomeWidgetPreviewSheet(BuildContext context) {
-  var stateIdx = 0;
-  var busy = false;
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    backgroundColor: Colors.white,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-    builder: (ctx) => StatefulBuilder(
-      builder: (_, setModalState) {
-        final hasIn = stateIdx >= 1;
-        final hasOut = stateIdx == 2;
-
-        Future<void> handleRefresh() async {
-          if (busy) return;
-          if (kIsWeb) {
-            AppTopToast.info(ctx, 'Sinkronisasi widget hanya tersedia di aplikasi Android.');
-            return;
-          }
-          setModalState(() => busy = true);
-          final ok = await HomeWidgetService.instance.refreshLastWidget();
-          if (!ctx.mounted) return;
-          setModalState(() => busy = false);
-          if (ok) {
-            AppTopToast.success(ctx, 'Semua widget layar utama berhasil diperbarui.');
-          } else {
-            AppTopToast.info(ctx, 'Buka Beranda dulu agar data widget tersinkron.');
-          }
-        }
-
-        Future<void> handlePin(String provider, String label) async {
-          if (busy) return;
-          if (kIsWeb) {
-            AppTopToast.info(ctx, 'Pasang widget hanya tersedia di aplikasi Android.');
-            return;
-          }
-          setModalState(() => busy = true);
-          final ok = await HomeWidgetService.instance.requestPinWidget(provider);
-          if (!ctx.mounted) return;
-          setModalState(() => busy = false);
-          if (ok) {
-            AppTopToast.success(ctx, 'Konfirmasi pemasangan $label di layar utama HP.');
-          } else {
-            AppTopToast.info(ctx, 'Launcher HP tidak mendukung pin otomatis. Tekan lama layar utama → Widget → Griyasoft.');
-          }
-        }
-
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Preview Widget Home Screen',
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Tampilan 1:1 widget 4×2 dan 2×2 di layar utama HP Android.',
-                  style: TextStyle(fontSize: 12, color: AppColors.textMuted),
-                ),
-                const SizedBox(height: 14),
-                AppSegmentedFilter<int>(
-                  value: stateIdx,
-                  options: const [
-                    AppSelectOption(value: 0, label: 'Belum Absen'),
-                    AppSelectOption(value: 1, label: 'Sudah Masuk'),
-                    AppSelectOption(value: 2, label: 'Selesai'),
-                  ],
-                  onChanged: (v) => setModalState(() => stateIdx = v),
-                ),
-                const SizedBox(height: 14),
-                Flexible(
-                  child: Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0B1220),
-                      borderRadius: BorderRadius.circular(28),
-                    ),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        children: [
-                          const Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text('PRESENSI 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                          ),
-                          const SizedBox(height: 8),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: GriyasoftHomeWidgetCard(
-                              hasCheckedIn: hasIn,
-                              hasCheckedOut: hasOut,
-                              hasTodayJournal: stateIdx == 2,
-                              checkInTime: hasIn ? '07:45' : null,
-                              checkOutTime: hasOut ? '17:02' : null,
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          const Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text('PRESENSI MINI 2×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                          ),
-                          const SizedBox(height: 8),
-                          GriyasoftHomeWidgetSmallCard(
-                            hasCheckedIn: hasIn,
-                            hasCheckedOut: hasOut,
-                            checkInTime: hasIn ? '07:45' : null,
-                          ),
-                          const SizedBox(height: 16),
-                          const Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text('JURNAL HARIAN 4×2', style: TextStyle(color: AppColors.lime, fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                          ),
-                          const SizedBox(height: 8),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: GriyasoftJournalWidgetCard(
-                              hasTodayJournal: stateIdx == 2,
-                              journalsCount: stateIdx == 2 ? 12 : 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    _WidgetActionChip(
-                      icon: Icons.refresh_rounded,
-                      label: busy ? 'Menyinkron...' : 'Refresh',
-                      dark: true,
-                      onTap: handleRefresh,
-                    ),
-                    _WidgetActionChip(
-                      icon: Icons.add_to_home_screen_rounded,
-                      label: 'Pasang 4×2',
-                      onTap: () => handlePin(HomeWidgetService.androidMainProvider, 'Presensi 4×2'),
-                    ),
-                    _WidgetActionChip(
-                      icon: Icons.widgets_rounded,
-                      label: 'Pasang 2×2',
-                      onTap: () => handlePin(HomeWidgetService.androidSmallProvider, 'Mini 2×2'),
-                    ),
-                    _WidgetActionChip(
-                      icon: Icons.menu_book_rounded,
-                      label: 'Pasang Jurnal',
-                      onTap: () => handlePin(HomeWidgetService.androidJournalProvider, 'Jurnal 4×2'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ),
-  );
-}
-
-class _WidgetActionChip extends StatelessWidget {
-  const _WidgetActionChip({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.dark = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool dark;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = dark ? AppColors.charcoal : AppColors.surfaceSoft;
-    final fg = dark ? AppColors.lime : AppColors.primary;
-    return BouncyTap(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: fg),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                color: dark ? Colors.white : AppColors.charcoal,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }

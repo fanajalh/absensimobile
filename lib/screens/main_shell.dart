@@ -1,9 +1,5 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:home_widget/home_widget.dart';
 
 import '../core/api_service.dart';
 import '../core/avatar_store.dart';
@@ -33,7 +29,6 @@ class _MainShellState extends State<MainShell> {
   bool _statusLoaded = false;
   Map<String, dynamic>? _pendingProfile;
   final GlobalKey<DashboardScreenState> _dashboardKey = GlobalKey<DashboardScreenState>();
-  StreamSubscription<Uri?>? _widgetClickSub;
 
   @override
   void initState() {
@@ -46,39 +41,11 @@ class _MainShellState extends State<MainShell> {
       'assets/characters/projects.svg',
     ]);
     _initApprovalState();
-    _initWidgetDeepLinks();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         UpdateChecker.instance.checkIfAvailable(context, silent: true);
       }
     });
-  }
-
-  @override
-  void dispose() {
-    _widgetClickSub?.cancel();
-    super.dispose();
-  }
-
-  void _initWidgetDeepLinks() {
-    if (kIsWeb) return;
-    HomeWidget.initiallyLaunchedFromHomeWidget()
-        .then(_handleWidgetUri)
-        .catchError((_) {});
-    _widgetClickSub = HomeWidget.widgetClicked.listen(
-      _handleWidgetUri,
-      onError: (_) {},
-    );
-  }
-
-  void _handleWidgetUri(Uri? uri) {
-    if (!mounted || uri == null) return;
-    final host = uri.host.toLowerCase();
-    if (host == 'journal') {
-      _selectTab(1);
-    } else if (host == 'dashboard') {
-      _selectTab(0);
-    }
   }
 
   Future<void> _initApprovalState() async {

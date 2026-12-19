@@ -17,12 +17,10 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _emailCtrl = TextEditingController(text: 'siswa@griyasoft.id');
-  final _passCtrl = TextEditingController(text: 'password');
-  final _urlCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
   final _passFocus = FocusNode();
   bool _loading = false;
-  bool _showServer = false;
 
   @override
   void initState() {
@@ -31,16 +29,12 @@ class _LoginScreenState extends State<LoginScreen> {
       'assets/characters/login.svg',
       'assets/characters/register_account.svg',
     ]);
-    ApiService.instance.getBaseUrl().then((v) {
-      if (mounted) _urlCtrl.text = v;
-    }).catchError((_) {});
   }
 
   @override
   void dispose() {
     _emailCtrl.dispose();
     _passCtrl.dispose();
-    _urlCtrl.dispose();
     _passFocus.dispose();
     super.dispose();
   }
@@ -53,9 +47,6 @@ class _LoginScreenState extends State<LoginScreen> {
     HapticFeedback.lightImpact();
     setState(() => _loading = true);
     try {
-      if (_urlCtrl.text.trim().isNotEmpty) {
-        await ApiService.instance.setBaseUrl(_urlCtrl.text.trim());
-      }
       final data = await ApiService.instance.login(_emailCtrl.text.trim(), _passCtrl.text);
       if (!mounted) return;
       final user = ApiService.asMap(data['user']);
@@ -154,8 +145,10 @@ class _LoginScreenState extends State<LoginScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         BouncyTap(
-                          onTap: () => Navigator.of(context).pushReplacement(
-                            MaterialPageRoute(builder: (_) => const OnboardingScreen(hasSession: false)),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const OnboardingScreen(hasSession: false, isReplay: true),
+                            ),
                           ),
                           child: Container(
                             width: 36,
@@ -165,19 +158,6 @@ class _LoginScreenState extends State<LoginScreen> {
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(Icons.auto_awesome_rounded, color: AppColors.lime, size: 17),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        BouncyTap(
-                          onTap: () => setState(() => _showServer = !_showServer),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: _showServer ? AppColors.lime : AppColors.primaryChip,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(Icons.dns_outlined, color: _showServer ? AppColors.charcoal : Colors.white, size: 17),
                           ),
                         ),
                       ],
@@ -342,23 +322,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                           onSubmitted: (_) {
                                             if (!_loading) _submit();
                                           },
-                                        ),
-                                        AnimatedSize(
-                                          duration: const Duration(milliseconds: 220),
-                                          curve: Curves.easeOutCubic,
-                                          child: _showServer
-                                              ? Padding(
-                                                  padding: const EdgeInsets.only(top: 14),
-                                                  child: AppTextField(
-                                                    controller: _urlCtrl,
-                                                    label: 'SERVER API URL',
-                                                    prefixIcon: Icons.link_rounded,
-                                                    hintText: 'http://127.0.0.1:8000/api/v1',
-                                                    keyboardType: TextInputType.url,
-                                                    textInputAction: TextInputAction.done,
-                                                  ),
-                                                )
-                                              : const SizedBox.shrink(),
                                         ),
                                       ],
                                     ),

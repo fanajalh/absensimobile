@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -10,9 +12,10 @@ class NotificationService {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
 
-  static const _channelId = 'griyasoft_pkl_main';
-  static const _channelName = 'Griyasoft Notifikasi';
-  static const _channelDesc = 'Pengingat absen & status verifikasi jurnal/pembayaran';
+  // Dedicated high-importance channel so Android shows GoPay-style heads-up banners at the top.
+  static const _channelId = 'griyasoft_pkl_alerts_v2';
+  static const _channelName = 'Notifikasi Griyasoft';
+  static const _channelDesc = 'Notifikasi penting presensi, verifikasi jurnal, & pembayaran';
   static const _lastNotifKey = 'gs_last_seen_notif_id';
   static const _smallIcon = 'ic_stat_griyasoft';
 
@@ -33,33 +36,58 @@ class NotificationService {
       const androidInit = AndroidInitializationSettings(_smallIcon);
       const initSettings = InitializationSettings(android: androidInit);
       await _plugin.initialize(initSettings);
+
+      if (_isAndroid) {
+        final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        await androidImpl?.createNotificationChannel(
+          const AndroidNotificationChannel(
+            _channelId,
+            _channelName,
+            description: _channelDesc,
+            importance: Importance.max,
+            playSound: true,
+            enableVibration: true,
+            showBadge: true,
+          ),
+        );
+      }
     } catch (_) {
       _initialized = false;
     }
   }
 
-  /// Must only be called AFTER Activity / first Flutter frame is attached.
+  /// Requests Android 13+ POST_NOTIFICATIONS permission safely AFTER first Flutter frame.
   Future<void> requestPermissionSafely() async {
     if (_permissionRequested || !_isAndroid) return;
     _permissionRequested = true;
     try {
       await init();
       final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      await androidImpl?.requestNotificationsPermission();
+      final enabled = await androidImpl?.areNotificationsEnabled();
+      if (enabled != true) {
+        await androidImpl?.requestNotificationsPermission();
+      }
     } catch (_) {
       _permissionRequested = false;
     }
   }
 
-  NotificationDetails _details() {
-    return const NotificationDetails(
+  NotificationDetails _details({required String title, required String body}) {
+    return NotificationDetails(
       android: AndroidNotificationDetails(
         _channelId,
         _channelName,
         channelDescription: _channelDesc,
-        importance: Importance.high,
-        priority: Priority.high,
+        importance: Importance.max,
+        priority: Priority.max,
+        playSound: true,
+        enableVibration: true,
+        visibility: NotificationVisibility.public,
+        category: AndroidNotificationCategory.status,
+        color: const Color(0xFF0A74FF),
         icon: _smallIcon,
+        ticker: title,
+        styleInformation: BigTextStyleInformation(body, contentTitle: title),
       ),
     );
   }
@@ -76,12 +104,12 @@ class NotificationService {
         id,
         title,
         body,
-        _details(),
+        _details(title: title, body: body),
       );
     } catch (_) {}
   }
 
-  /// Syncs unread server notifications and triggers system notifications for unseen items.
+  /// Syncs unread server notifications and triggers heads-up system banners for unseen items.
   Future<void> processIncomingServerNotifications(List<dynamic> items) async {
     if (kIsWeb || items.isEmpty) return;
     int lastSeenId = 0;
@@ -138,24 +166,28 @@ class NotificationService {
       final outReminder = _minusMinutes(checkOutStart.$1, checkOutStart.$2, 10);
 
       final nextIn = _nextOccurrence(inReminder.$1, inReminder.$2, skipToday: hasCheckedIn);
+      const inTitle = '10 Menit Lagi Batas Absen Masuk!';
+      const inBody = 'Segera buka Griyasoft dan lakukan absen masuk sebelum terlambat.';
       await _plugin.zonedSchedule(
         1001,
-        '10 Menit Lagi Batas Absen Masuk!',
-        'Segera buka Griyasoft dan lakukan absen masuk sebelum terlambat.',
+        inTitle,
+        inBody,
         nextIn,
-        _details(),
+        _details(title: inTitle, body: inBody),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
       );
 
       final nextOut = _nextOccurrence(outReminder.$1, outReminder.$2, skipToday: hasCheckedOut);
+      const outTitle = '10 Menit Lagi Jam Pulang PKL!';
+      const outBody = 'Jangan lupa absen pulang & isi jurnal harian kamu sebelum pulang.';
       await _plugin.zonedSchedule(
         1002,
-        '10 Menit Lagi Jam Pulang PKL!',
-        'Jangan lupa absen pulang & isi jurnal harian kamu sebelum pulang.',
+        outTitle,
+        outBody,
         nextOut,
-        _details(),
+        _details(title: outTitle, body: outBody),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,

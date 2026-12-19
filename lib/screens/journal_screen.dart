@@ -305,14 +305,38 @@ class _JournalCard extends StatelessWidget {
           Text(entry['activity']?.toString() ?? '-', maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: AppColors.textMuted, height: 1.48)),
           if (photoUrl.isNotEmpty) ...[
             const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Image.network(
-                photoUrl,
-                height: 140,
-                width: double.infinity,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+            GestureDetector(
+              onTap: () => showFullScreenImageViewer(
+                context,
+                imageUrl: photoUrl,
+                title: entry['title']?.toString() ?? 'Dokumentasi Jurnal',
+                subtitle: entry['date']?.toString(),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Stack(
+                  children: [
+                    Image.network(
+                      photoUrl,
+                      height: 150,
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: AppColors.charcoal.withValues(alpha: 0.78),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Icon(Icons.fullscreen_rounded, size: 15, color: AppColors.lime),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],

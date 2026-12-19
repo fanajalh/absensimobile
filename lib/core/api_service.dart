@@ -24,6 +24,7 @@ class ApiService {
   static const _tokenKey = 'gs_sanctum_token';
   static const _baseUrlKey = 'gs_base_url';
   static const _pendingProfileKey = 'gs_pending_profile';
+  static const _onboardingSeenKey = 'gs_onboarding_seen';
   static const _envBaseUrl = String.fromEnvironment('API_BASE_URL', defaultValue: '');
 
   static String get defaultBaseUrl {
@@ -49,6 +50,7 @@ class ApiService {
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
   String? _cachedToken;
   String? _cachedBaseUrl;
+  bool? _cachedOnboardingSeen;
   Map<String, dynamic>? _cachedPendingProfile;
   String? _inMemoryPendingEmail;
   String? _inMemoryPendingPassword;
@@ -99,9 +101,35 @@ class ApiService {
     } catch (_) {}
   }
 
+  Future<bool> hasSeenOnboarding() async {
+    if (_cachedOnboardingSeen != null) return _cachedOnboardingSeen!;
+    final v = await _safeRead(_onboardingSeenKey);
+    _cachedOnboardingSeen = v == '1';
+    return _cachedOnboardingSeen!;
+  }
+
+  Future<void> markOnboardingSeen() async {
+    _cachedOnboardingSeen = true;
+    await _safeWrite(_onboardingSeenKey, '1');
+  }
+
   Future<String> getBaseUrl() async {
     if (_cachedBaseUrl != null) return _cachedBaseUrl!;
+    final configured = _envBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (configured.isNotEmpty && !kDebugMode) {
+      _cachedBaseUrl = configured;
+      return _cachedBaseUrl!;
+    }
     final saved = await _safeRead(_baseUrlKey);
+    if (configured.isNotEmpty && saved != null) {
+      final isSavedLocal = saved.contains('127.0.0.1') ||
+          saved.contains('localhost') ||
+          saved.contains('10.0.2.2');
+      if (isSavedLocal) {
+        _cachedBaseUrl = configured;
+        return _cachedBaseUrl!;
+      }
+    }
     if (kIsWeb && saved != null) {
       final currentHost = Uri.base.host;
       final isLanHost = currentHost.isNotEmpty &&

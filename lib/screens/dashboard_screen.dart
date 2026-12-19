@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../core/api_service.dart';
 import '../core/avatar_store.dart';
-import '../core/home_widget_service.dart';
 import '../core/notification_service.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
@@ -120,7 +120,6 @@ class DashboardScreenState extends State<DashboardScreen> {
         _hasTodayJournal = hasTodayJournal;
       });
 
-      final att = ApiService.asMap(todayRes?['attendance']);
       final schedule = ApiService.asMap(todayRes?['schedule']);
       final hasIn = todayRes?['has_checked_in'] == true;
       final hasOut = todayRes?['has_checked_out'] == true;
@@ -131,14 +130,6 @@ class DashboardScreenState extends State<DashboardScreen> {
         hasCheckedIn: hasIn,
         hasCheckedOut: hasOut,
       );
-      HomeWidgetService.instance.updateAttendanceWidget(
-        hasCheckedIn: hasIn,
-        hasCheckedOut: hasOut,
-        hasTodayJournal: hasTodayJournal,
-        checkInTime: att?['check_in_time']?.toString(),
-        checkOutTime: att?['check_out_time']?.toString(),
-        journalsCount: journals.length,
-      );
     } catch (e) {
       if (mounted) AppTopToast.error(context, e.toString());
     } finally {
@@ -147,18 +138,80 @@ class DashboardScreenState extends State<DashboardScreen> {
     if (mounted) _fetchLocation();
   }
 
-  Future<void> _fetchLocation() async {
-    if (!mounted) return;
+  Future<Position?> _fetchLocation({bool showErrors = false}) async {
+    if (!mounted) return null;
     setState(() => _refreshingLocation = true);
     try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          setState(() => _position = null);
+          if (showErrors) {
+            AppTopToast.error(context, 'GPS / Lokasi HP tidak aktif. Aktifkan GPS terlebih dahulu.');
+          }
+        }
+        return null;
+      }
+
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
-      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) return;
-      final pos = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
-      ).timeout(const Duration(seconds: 4));
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        if (mounted) {
+          setState(() => _position = null);
+          if (showErrors) {
+            AppTopToast.error(
+              context,
+              perm == LocationPermission.deniedForever
+                  ? 'Izin lokasi ditolak permanen. Aktifkan izin lokasi di Pengaturan HP.'
+                  : 'Izin lokasi wajib diberikan untuk presensi GPS.',
+            );
+          }
+        }
+        return null;
+      }
+
+      var pos = await Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(
+          accuracy: kIsWeb ? LocationAccuracy.medium : LocationAccuracy.best,
+        ),
+      ).timeout(Duration(seconds: kIsWeb ? 6 : 12));
+
+      // Refine accuracy if first fix is coarse (> 45m) on mobile devices.
+      if (!kIsWeb && pos.accuracy > 45) {
+        try {
+          final refined = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.bestForNavigation),
+          ).timeout(const Duration(seconds: 6));
+          if (refined.accuracy < pos.accuracy) {
+            pos = refined;
+          }
+        } catch (_) {}
+      }
+
+      if (!kIsWeb && pos.isMocked) {
+        if (mounted) {
+          setState(() => _position = null);
+          if (showErrors) {
+            AppTopToast.error(context, 'Fake GPS / Mock Location terdeteksi. Matikan dulu sebelum absen.');
+          }
+        }
+        return null;
+      }
+
       if (mounted) setState(() => _position = pos);
+      return pos;
+    } on TimeoutException {
+      if (mounted && showErrors) {
+        AppTopToast.error(context, 'Gagal mengunci sinyal GPS. Pastikan berada di area terbuka lalu coba lagi.');
+      }
+      return null;
     } catch (_) {
+      if (mounted && showErrors) {
+        AppTopToast.error(context, 'Gagal membaca lokasi GPS. Periksa pengaturan lokasi HP.');
+      }
+      return null;
     } finally {
       if (mounted) setState(() => _refreshingLocation = false);
     }
@@ -172,27 +225,30 @@ class DashboardScreenState extends State<DashboardScreen> {
       return;
     }
 
-    if (_position == null) {
-      await _fetchLocation();
-      if (!mounted) return;
-    }
+    final livePos = await _fetchLocation(showErrors: true);
+    if (!mounted) return;
+    if (livePos == null) return;
 
     final schedule = ApiService.asMap(_todayData?['schedule']);
-    final fallbackLat = ApiService.asDouble(schedule?['latitude']) ?? -7.39;
-    final fallbackLng = ApiService.asDouble(schedule?['longitude']) ?? 109.69;
-    final useLat = _position?.latitude ?? fallbackLat;
-    final useLng = _position?.longitude ?? fallbackLng;
-    final hasLiveGps = _position != null;
+    final officeLat = ApiService.asDouble(schedule?['latitude']);
+    final officeLng = ApiService.asDouble(schedule?['longitude']);
+    final radiusMeters = ApiService.asDouble(schedule?['radius_meters']) ?? 100.0;
+
+    String statusLabel = 'GPS akurat (±${livePos.accuracy.round()} m)';
+    var statusOk = true;
+    if (officeLat != null && officeLng != null) {
+      final dist = Geolocator.distanceBetween(livePos.latitude, livePos.longitude, officeLat, officeLng);
+      statusOk = dist <= radiusMeters;
+      statusLabel = 'GPS ±${livePos.accuracy.round()}m · Jarak ${_formatDistance(dist)}';
+    }
 
     final photo = await Navigator.of(context).push<XFile?>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => SelfieCameraScreen(
           title: hasIn ? 'Absen Pulang' : 'Absen Masuk',
-          statusLabel: hasLiveGps
-              ? 'GPS aktif · Kamera langsung in-app'
-              : 'Tanpa GPS · Lokasi kantor (mode testing)',
-          statusOk: hasLiveGps,
+          statusLabel: statusLabel,
+          statusOk: statusOk,
         ),
       ),
     );
@@ -202,8 +258,8 @@ class DashboardScreenState extends State<DashboardScreen> {
     try {
       final res = await ApiService.instance.submitAttendance(
         isCheckOut: hasIn,
-        latitude: useLat,
-        longitude: useLng,
+        latitude: livePos.latitude,
+        longitude: livePos.longitude,
         photo: photo,
       );
       if (!mounted) return;
@@ -211,6 +267,12 @@ class DashboardScreenState extends State<DashboardScreen> {
       final statusStr = att?['status']?.toString().toUpperCase() ?? '';
       final msgStr = res['message']?.toString() ?? '';
       final isLate = statusStr == 'LATE' || msgStr.toLowerCase().contains('terlambat');
+      final nowTime = '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')} WIB';
+      NotificationService.instance.showServerNotification(
+        id: hasIn ? 3002 : 3001,
+        title: hasIn ? 'Absen Pulang Berhasil ✓' : 'Absen Masuk Berhasil ✓',
+        body: msgStr.isNotEmpty ? msgStr : 'Presensi tercatat pukul $nowTime.',
+      );
       await Future.wait([
         showAttendanceSuccessDialog(
           context,
@@ -249,7 +311,7 @@ class DashboardScreenState extends State<DashboardScreen> {
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.72),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -370,7 +432,7 @@ class DashboardScreenState extends State<DashboardScreen> {
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -389,36 +451,70 @@ class DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 4),
             Text(distance, style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
             const SizedBox(height: 14),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: Container(
-                height: 220,
-                width: double.infinity,
-                color: AppColors.canvas,
-                alignment: Alignment.center,
-                child: (photoUrl != null && photoUrl.isNotEmpty)
-                    ? Image.network(
-                        photoUrl,
-                        width: double.infinity,
-                        height: 220,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => const Column(
+            GestureDetector(
+              onTap: (photoUrl != null && photoUrl.isNotEmpty)
+                  ? () => showFullScreenImageViewer(
+                        context,
+                        imageUrl: photoUrl,
+                        title: title,
+                        subtitle: '$time WIB · $distance',
+                      )
+                  : null,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  height: 240,
+                  width: double.infinity,
+                  color: AppColors.canvas,
+                  alignment: Alignment.center,
+                  child: (photoUrl != null && photoUrl.isNotEmpty)
+                      ? Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.network(
+                              photoUrl,
+                              width: double.infinity,
+                              height: 240,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) => const Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.verified_user_rounded, size: 42, color: AppColors.emerald),
+                                  SizedBox(height: 8),
+                                  Text('Presensi terverifikasi', style: TextStyle(fontWeight: FontWeight.w700)),
+                                ],
+                              ),
+                            ),
+                            Positioned(
+                              right: 10,
+                              bottom: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: AppColors.charcoal.withValues(alpha: 0.82),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.fullscreen_rounded, size: 14, color: AppColors.lime),
+                                    SizedBox(width: 4),
+                                    Text('Layar Penuh', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      : const Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(Icons.verified_user_rounded, size: 42, color: AppColors.emerald),
                             SizedBox(height: 8),
-                            Text('Presensi terverifikasi', style: TextStyle(fontWeight: FontWeight.w700)),
+                            Text('Presensi tercatat tanpa foto lampiran', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
                           ],
                         ),
-                      )
-                    : const Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.verified_user_rounded, size: 42, color: AppColors.emerald),
-                          SizedBox(height: 8),
-                          Text('Presensi tercatat tanpa foto lampiran', style: TextStyle(fontSize: 12.5, color: AppColors.textMuted)),
-                        ],
-                      ),
+                ),
               ),
             ),
           ],
@@ -455,11 +551,11 @@ class DashboardScreenState extends State<DashboardScreen> {
     final userName = (_user?['name']?.toString() ?? '').trim().isEmpty ? 'Siswa PKL' : _user!['name'].toString().trim();
     final studentGender = student?['gender']?.toString();
 
-    final officeLat = ApiService.asDouble(schedule?['latitude']) ?? -7.39;
-    final officeLng = ApiService.asDouble(schedule?['longitude']) ?? 109.69;
+    final officeLat = ApiService.asDouble(schedule?['latitude']);
+    final officeLng = ApiService.asDouble(schedule?['longitude']);
     final radiusMeters = ApiService.asDouble(schedule?['radius_meters']) ?? 100.0;
     double? dist;
-    if (_position != null) {
+    if (_position != null && officeLat != null && officeLng != null) {
       dist = Geolocator.distanceBetween(_position!.latitude, _position!.longitude, officeLat, officeLng);
     }
     final isWithin = dist != null && dist <= radiusMeters;
@@ -542,7 +638,7 @@ class DashboardScreenState extends State<DashboardScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _BlueHeaderIcon(
-                              onTap: _refreshingLocation ? null : _fetchLocation,
+                              onTap: _refreshingLocation ? null : () => _fetchLocation(showErrors: true),
                               child: _refreshingLocation
                                   ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                                   : const Icon(Icons.refresh_rounded, color: Colors.white, size: 18),

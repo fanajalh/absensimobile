@@ -11,7 +11,7 @@
         android:label="Griyasoft"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true">
+        android:usesCleartextTraffic="false">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -52,40 +52,6 @@
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".GriyasoftWidgetProvider"
-            android:exported="true"
-            android:label="Griyasoft PKL (4×2)">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/griyasoft_widget_info" />
-        </receiver>
-        <receiver
-            android:name=".GriyasoftSmallWidgetProvider"
-            android:exported="true"
-            android:label="Griyasoft PKL Mini (2×2)">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/griyasoft_widget_small_info" />
-        </receiver>
-        <receiver
-            android:name=".GriyasoftJournalWidgetProvider"
-            android:exported="true"
-            android:label="Jurnal Harian PKL (4×2)">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/griyasoft_widget_journal_info" />
         </receiver>
     </application>
     <!-- Required to query activities that can process text, see:

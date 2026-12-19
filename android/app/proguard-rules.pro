@@ -20,12 +20,6 @@
 -keep class * implements com.google.gson.JsonSerializer
 -keep class * implements com.google.gson.JsonDeserializer
 
-# Keep home_widget, WorkManager, Startup & Glance providers
--keep class es.antonborri.home_widget.** { *; }
--keep class androidx.work.** { *; }
--keep class androidx.startup.** { *; }
--keep class androidx.glance.** { *; }
-
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
 -dontwarn com.google.android.play.core.splitcompat.**

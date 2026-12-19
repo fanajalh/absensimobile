@@ -80,7 +80,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
       builder: (_) => SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -97,11 +97,19 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                         children: [
                           const Text('Selfie Masuk', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
                           const SizedBox(height: 6),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: AspectRatio(
-                              aspectRatio: 1.2,
-                              child: Image.network(inUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined))),
+                          GestureDetector(
+                            onTap: () => showFullScreenImageViewer(
+                              context,
+                              imageUrl: inUrl,
+                              title: 'Selfie Masuk',
+                              subtitle: _fmtHumanDate(item['date']?.toString()),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: AspectRatio(
+                                aspectRatio: 1.2,
+                                child: Image.network(inUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined))),
+                              ),
                             ),
                           ),
                         ],
@@ -115,11 +123,19 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                         children: [
                           const Text('Selfie Pulang', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textMuted)),
                           const SizedBox(height: 6),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(16),
-                            child: AspectRatio(
-                              aspectRatio: 1.2,
-                              child: Image.network(outUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined))),
+                          GestureDetector(
+                            onTap: () => showFullScreenImageViewer(
+                              context,
+                              imageUrl: outUrl,
+                              title: 'Selfie Pulang',
+                              subtitle: _fmtHumanDate(item['date']?.toString()),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: AspectRatio(
+                                aspectRatio: 1.2,
+                                child: Image.network(outUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined))),
+                              ),
                             ),
                           ),
                         ],

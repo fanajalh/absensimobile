@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/api_service.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'login_screen.dart';
@@ -11,7 +12,8 @@ import 'register_screen.dart';
 /// centered on an Electric Blue gradient canvas with signature Acid-Lime bottom sheet & Jet-Black dock.
 class OnboardingScreen extends StatefulWidget {
   final bool hasSession;
-  const OnboardingScreen({super.key, this.hasSession = false});
+  final bool isReplay;
+  const OnboardingScreen({super.key, this.hasSession = false, this.isReplay = false});
 
   @override
   State<OnboardingScreen> createState() => _OnboardingScreenState();
@@ -74,6 +76,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   void _finishToApp() {
     HapticFeedback.lightImpact();
+    ApiService.instance.markOnboardingSeen();
+    if (widget.isReplay && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+      return;
+    }
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => widget.hasSession ? const MainShell() : const LoginScreen(),
@@ -83,7 +90,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   void _goToRegister() {
     HapticFeedback.lightImpact();
+    ApiService.instance.markOnboardingSeen();
     final nav = Navigator.of(context);
+    if (widget.isReplay && nav.canPop()) {
+      nav.pop();
+      nav.push(MaterialPageRoute(builder: (_) => const RegisterScreen()));
+      return;
+    }
     nav.pushReplacement(
       MaterialPageRoute(builder: (_) => const LoginScreen()),
     );

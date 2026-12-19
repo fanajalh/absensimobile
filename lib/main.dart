@@ -6,6 +6,8 @@ import 'core/api_service.dart';
 import 'core/avatar_store.dart';
 import 'core/theme.dart';
 import 'core/widgets.dart';
+import 'screens/login_screen.dart';
+import 'screens/main_shell.dart';
 import 'screens/onboarding_screen.dart';
 
 void main() {
@@ -56,9 +58,11 @@ class _SplashGateState extends State<_SplashGate> {
 
   Future<void> _checkSession() async {
     bool hasSession = false;
+    bool seenOnboarding = false;
     try {
       final results = await Future.wait<Object?>([
         ApiService.instance.hasAnySession().catchError((_) => false),
+        ApiService.instance.hasSeenOnboarding().catchError((_) => false),
         AvatarStore.instance.load().catchError((_) {}),
         CharacterIllustration.precache(const [
           'assets/characters/welcome.svg',
@@ -69,13 +73,24 @@ class _SplashGateState extends State<_SplashGate> {
         ]).catchError((_) {}),
       ]);
       hasSession = results[0] == true;
+      seenOnboarding = results[1] == true;
     } catch (_) {
       hasSession = false;
+      seenOnboarding = false;
     }
     if (!mounted) return;
-    // Tester mode: selalu tampilkan Onboarding setiap kali aplikasi dibuka
+
+    final Widget target;
+    if (hasSession) {
+      target = const MainShell();
+    } else if (seenOnboarding) {
+      target = const LoginScreen();
+    } else {
+      target = const OnboardingScreen(hasSession: false);
+    }
+
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => OnboardingScreen(hasSession: hasSession)),
+      MaterialPageRoute(builder: (_) => target),
     );
   }
 
