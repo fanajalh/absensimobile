@@ -30,7 +30,7 @@ class NotificationService {
 
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       const initSettings = InitializationSettings(android: androidInit);
-      await _plugin.initialize(settings: initSettings);
+      await _plugin.initialize(initSettings);
 
       if (_isAndroid) {
         final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
@@ -63,10 +63,10 @@ class NotificationService {
     await init();
     try {
       await _plugin.show(
-        id: id,
-        title: title,
-        body: body,
-        notificationDetails: _details(),
+        id,
+        title,
+        body,
+        _details(),
       );
     } catch (_) {}
   }
@@ -114,8 +114,8 @@ class NotificationService {
     await init();
 
     try {
-      await _plugin.cancel(id: 1001);
-      await _plugin.cancel(id: 1002);
+      await _plugin.cancel(1001);
+      await _plugin.cancel(1002);
 
       final lateAfter = _parseHourMinute(schedule?['late_after']?.toString()) ?? (8, 0);
       final checkOutStart = _parseHourMinute(schedule?['check_out_start']?.toString()) ?? (17, 0);
@@ -125,23 +125,25 @@ class NotificationService {
 
       final nextIn = _nextOccurrence(inReminder.$1, inReminder.$2, skipToday: hasCheckedIn);
       await _plugin.zonedSchedule(
-        id: 1001,
-        title: '10 Menit Lagi Batas Absen Masuk!',
-        body: 'Segera buka Griyasoft PKL dan lakukan absen masuk sebelum terlambat.',
-        scheduledDate: nextIn,
-        notificationDetails: _details(),
+        1001,
+        '10 Menit Lagi Batas Absen Masuk!',
+        'Segera buka Griyasoft dan lakukan absen masuk sebelum terlambat.',
+        nextIn,
+        _details(),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
       );
 
       final nextOut = _nextOccurrence(outReminder.$1, outReminder.$2, skipToday: hasCheckedOut);
       await _plugin.zonedSchedule(
-        id: 1002,
-        title: '10 Menit Lagi Jam Pulang PKL!',
-        body: 'Jangan lupa absen pulang & isi jurnal harian kamu sebelum pulang.',
-        scheduledDate: nextOut,
-        notificationDetails: _details(),
+        1002,
+        '10 Menit Lagi Jam Pulang PKL!',
+        'Jangan lupa absen pulang & isi jurnal harian kamu sebelum pulang.',
+        nextOut,
+        _details(),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
       );
     } catch (_) {}
