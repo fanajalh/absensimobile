@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -64,13 +65,6 @@ class _SplashGateState extends State<_SplashGate> {
         ApiService.instance.hasAnySession().catchError((_) => false),
         ApiService.instance.hasSeenOnboarding().catchError((_) => false),
         AvatarStore.instance.load().catchError((_) {}),
-        CharacterIllustration.precache(const [
-          'assets/characters/welcome.svg',
-          'assets/characters/location.svg',
-          'assets/characters/journal.svg',
-          'assets/characters/ready.svg',
-          'assets/characters/login.svg',
-        ]).catchError((_) {}),
       ]);
       hasSession = results[0] == true;
       seenOnboarding = results[1] == true;
@@ -79,6 +73,19 @@ class _SplashGateState extends State<_SplashGate> {
       seenOnboarding = false;
     }
     if (!mounted) return;
+
+    // Precache onboarding/login SVGs in background without blocking startup.
+    if (!hasSession) {
+      unawaited(
+        CharacterIllustration.precache(const [
+          'assets/characters/welcome.svg',
+          'assets/characters/location.svg',
+          'assets/characters/journal.svg',
+          'assets/characters/ready.svg',
+          'assets/characters/login.svg',
+        ]).catchError((_) {}),
+      );
+    }
 
     final Widget target;
     if (hasSession) {

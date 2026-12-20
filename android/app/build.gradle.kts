@@ -58,6 +58,13 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Compress native .so libs inside APK to significantly reduce sideload download size.
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
             signingConfig = if (hasReleaseKeystore) {

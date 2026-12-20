@@ -288,9 +288,10 @@ jobs:
           fi
 
           if [[ "$USE_SHOREBIRD" == "true" ]]; then
-            echo "Building release APK via Shorebird (OTA enabled)..."
+            echo "Building release APK via Shorebird (OTA enabled, arm+arm64)..."
             if ! shorebird release android \
               --artifact=apk \
+              --target-platform=android-arm,android-arm64 \
               --flutter-version="${FLUTTER_VERSION}" \
               --no-confirm \
               -- \
@@ -318,8 +319,8 @@ jobs:
               fi
             fi
           else
-            echo "Building universal release APK via Flutter..."
-            if ! flutter build apk --release "${DART_DEFINES[@]}" 2>&1 | tee /tmp/build.log; then
+            echo "Building release APK via Flutter (arm+arm64)..."
+            if ! flutter build apk --release --target-platform=android-arm,android-arm64 "${DART_DEFINES[@]}" 2>&1 | tee /tmp/build.log; then
               if [[ -f build/app/outputs/mapping/release/missing_rules.txt ]]; then
                 echo ""
                 echo "--- R8 missing_rules.txt ---"

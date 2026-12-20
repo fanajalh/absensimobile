@@ -320,6 +320,8 @@ class _JournalCard extends StatelessWidget {
                       photoUrl,
                       height: 150,
                       width: double.infinity,
+                      cacheWidth: 720,
+                      gaplessPlayback: true,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => const SizedBox.shrink(),
                     ),

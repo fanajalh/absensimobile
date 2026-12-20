@@ -110,13 +110,15 @@ class _FloatingBobState extends State<FloatingBob> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _anim,
-      builder: (context, child) => Transform.translate(
-        offset: Offset(0, (0.5 - _anim.value) * widget.offsetY * 2),
-        child: child,
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _anim,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(0, (0.5 - _anim.value) * widget.offsetY * 2),
+          child: child,
+        ),
+        child: widget.child,
       ),
-      child: widget.child,
     );
   }
 }
@@ -227,6 +229,7 @@ class CharacterIllustration extends StatefulWidget {
 
 class _CharacterIllustrationState extends State<CharacterIllustration> {
   String? _rawSvg;
+  String? _tintedSvg;
   bool _failed = false;
 
   @override
@@ -240,6 +243,10 @@ class _CharacterIllustrationState extends State<CharacterIllustration> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.assetPath != widget.assetPath) {
       _load();
+    } else if (oldWidget.onBlueSurface != widget.onBlueSurface || oldWidget.accentHex != widget.accentHex) {
+      if (_rawSvg != null) {
+        _tintedSvg = _applyBrandTint(_rawSvg!);
+      }
     }
   }
 
@@ -249,6 +256,7 @@ class _CharacterIllustrationState extends State<CharacterIllustration> {
       if (mounted) {
         setState(() {
           _rawSvg = cached;
+          _tintedSvg = _applyBrandTint(cached);
           _failed = false;
         });
       }
@@ -261,6 +269,7 @@ class _CharacterIllustrationState extends State<CharacterIllustration> {
       if (mounted) {
         setState(() {
           _rawSvg = raw;
+          _tintedSvg = _applyBrandTint(raw);
           _failed = false;
         });
       }
@@ -268,6 +277,7 @@ class _CharacterIllustrationState extends State<CharacterIllustration> {
       if (mounted) {
         setState(() {
           _rawSvg = null;
+          _tintedSvg = null;
           _failed = true;
         });
       }
@@ -282,12 +292,14 @@ class _CharacterIllustrationState extends State<CharacterIllustration> {
 
   @override
   Widget build(BuildContext context) {
-    if (_rawSvg != null) {
-      return SvgPicture.string(
-        _applyBrandTint(_rawSvg!),
-        width: widget.width,
-        height: widget.height,
-        fit: widget.fit,
+    if (_tintedSvg != null) {
+      return RepaintBoundary(
+        child: SvgPicture.string(
+          _tintedSvg!,
+          width: widget.width,
+          height: widget.height,
+          fit: widget.fit,
+        ),
       );
     }
     if (_failed) {

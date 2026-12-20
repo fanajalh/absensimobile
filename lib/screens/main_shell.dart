@@ -23,7 +23,7 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
-  int _direction = 1;
+  final Set<int> _visitedTabs = {0};
   bool _isPending = false;
   bool _checkingApproval = false;
   bool _statusLoaded = false;
@@ -153,7 +153,7 @@ class _MainShellState extends State<MainShell> {
     HapticFeedback.selectionClick();
     if (next != _index) {
       setState(() {
-        _direction = next > _index ? 1 : -1;
+        _visitedTabs.add(next);
         _index = next;
       });
     }
@@ -167,7 +167,7 @@ class _MainShellState extends State<MainShell> {
     }
     if (_index != 0) {
       setState(() {
-        _direction = -1;
+        _visitedTabs.add(0);
         _index = 0;
       });
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -197,54 +197,51 @@ class _MainShellState extends State<MainShell> {
               onRecheck: _recheckApproval,
               onOpenSettings: () => _selectTab(3),
             ),
-            _PendingLockedFeatureTab(
-              headerTitle: 'Jurnal PKL',
-              assetPath: 'assets/characters/journal_notes.svg',
-              featureLabel: 'Jurnal & Logbook Harian',
-              description: 'Halaman jurnal kegiatan harian PKL belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
-              checking: _checkingApproval,
-              onRecheck: _recheckApproval,
-              onOpenSettings: () => _selectTab(3),
-            ),
-            _PendingLockedFeatureTab(
-              headerTitle: 'Proyek PKL',
-              assetPath: 'assets/characters/projects.svg',
-              featureLabel: 'Proyek & Karya PKL',
-              description: 'Halaman proyek & upload karya belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
-              checking: _checkingApproval,
-              onRecheck: _recheckApproval,
-              onOpenSettings: () => _selectTab(3),
-            ),
-            SettingsScreen(
-              onSelectTab: _selectTab,
-              isPending: true,
-              pendingProfile: _pendingProfile,
-              checkingApproval: _checkingApproval,
-              onRecheckApproval: _recheckApproval,
-            ),
+            _visitedTabs.contains(1)
+                ? _PendingLockedFeatureTab(
+                    headerTitle: 'Jurnal PKL',
+                    assetPath: 'assets/characters/journal_notes.svg',
+                    featureLabel: 'Jurnal & Logbook Harian',
+                    description: 'Halaman jurnal kegiatan harian PKL belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
+                    checking: _checkingApproval,
+                    onRecheck: _recheckApproval,
+                    onOpenSettings: () => _selectTab(3),
+                  )
+                : const SizedBox.shrink(),
+            _visitedTabs.contains(2)
+                ? _PendingLockedFeatureTab(
+                    headerTitle: 'Proyek PKL',
+                    assetPath: 'assets/characters/projects.svg',
+                    featureLabel: 'Proyek & Karya PKL',
+                    description: 'Halaman proyek & upload karya belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
+                    checking: _checkingApproval,
+                    onRecheck: _recheckApproval,
+                    onOpenSettings: () => _selectTab(3),
+                  )
+                : const SizedBox.shrink(),
+            _visitedTabs.contains(3)
+                ? SettingsScreen(
+                    onSelectTab: _selectTab,
+                    isPending: true,
+                    pendingProfile: _pendingProfile,
+                    checkingApproval: _checkingApproval,
+                    onRecheckApproval: _recheckApproval,
+                  )
+                : const SizedBox.shrink(),
           ]
         : [
             DashboardScreen(key: _dashboardKey, onSelectTab: _selectTab),
-            const JournalScreen(asPushedPage: false),
-            const ProjectsScreen(embeddedInTab: true),
-            SettingsScreen(onSelectTab: _selectTab),
+            _visitedTabs.contains(1) ? const JournalScreen(asPushedPage: false) : const SizedBox.shrink(),
+            _visitedTabs.contains(2) ? const ProjectsScreen(embeddedInTab: true) : const SizedBox.shrink(),
+            _visitedTabs.contains(3) ? SettingsScreen(onSelectTab: _selectTab) : const SizedBox.shrink(),
           ];
 
     return Scaffold(
       backgroundColor: AppColors.canvas,
-      body: TweenAnimationBuilder<double>(
-        key: ValueKey<String>('$_isPending-$_index'),
-        tween: Tween<double>(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        builder: (context, t, child) {
-          final dx = _direction * 12.0 * (1 - t);
-          return Opacity(
-            opacity: t.clamp(0.0, 1.0),
-            child: Transform.translate(offset: Offset(dx, 0), child: child),
-          );
-        },
-        child: pages[_index],
+      body: IndexedStack(
+        key: ValueKey<bool>(_isPending),
+        index: _index,
+        children: pages,
       ),
       bottomNavigationBar: ColoredBox(
         color: AppColors.canvas,

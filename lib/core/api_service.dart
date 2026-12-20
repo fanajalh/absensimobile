@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -48,12 +49,41 @@ class ApiService {
   }
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final http.Client _client = http.Client();
+  static const Duration _timeout = Duration(seconds: 20);
+  static const Duration _uploadTimeout = Duration(seconds: 45);
   String? _cachedToken;
   String? _cachedBaseUrl;
   bool? _cachedOnboardingSeen;
   Map<String, dynamic>? _cachedPendingProfile;
   String? _inMemoryPendingEmail;
   String? _inMemoryPendingPassword;
+
+  Future<http.Response> _runRequest(Future<http.Response> Function() fn, Duration timeout) async {
+    try {
+      return await fn().timeout(timeout);
+    } on TimeoutException {
+      throw ApiException('Koneksi ke server lambat (timeout). Periksa jaringan Anda.');
+    }
+  }
+
+  Future<http.Response> _get(Uri uri, {Map<String, String>? headers}) =>
+      _runRequest(() => _client.get(uri, headers: headers), _timeout);
+
+  Future<http.Response> _post(Uri uri, {Map<String, String>? headers, Object? body}) =>
+      _runRequest(() => _client.post(uri, headers: headers, body: body), _timeout);
+
+  Future<http.Response> _delete(Uri uri, {Map<String, String>? headers}) =>
+      _runRequest(() => _client.delete(uri, headers: headers), _timeout);
+
+  Future<http.Response> _sendMultipart(http.MultipartRequest req) async {
+    try {
+      final streamed = await _client.send(req).timeout(_uploadTimeout);
+      return await http.Response.fromStream(streamed).timeout(_uploadTimeout);
+    } on TimeoutException {
+      throw ApiException('Upload ke server melebihi batas waktu. Coba lagi saat koneksi stabil.');
+    }
+  }
 
   /// Defensive JSON helpers preventing runtime type-cast crashes (e.g. PHP `[]` vs `{}` or numeric strings).
   static Map<String, dynamic>? asMap(dynamic v) {
@@ -311,7 +341,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> login(String email, String password) async {
     final base = await getBaseUrl();
-    final res = await http.post(
+    final res = await _post(
       Uri.parse('$base/auth/login'),
       headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
       body: jsonEncode({
@@ -336,7 +366,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> getRegisterOptions() async {
     final base = await getBaseUrl();
-    final res = await http.get(
+    final res = await _get(
       Uri.parse('$base/auth/register-options'),
       headers: {'Accept': 'application/json'},
     );
@@ -345,7 +375,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> registerStudent(Map<String, dynamic> payload) async {
     final base = await getBaseUrl();
-    final res = await http.post(
+    final res = await _post(
       Uri.parse('$base/auth/register'),
       headers: {'Accept': 'application/json', 'Content-Type': 'application/json'},
       body: jsonEncode(payload),
@@ -366,7 +396,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> me() async {
     final base = await getBaseUrl();
-    final res = await http.get(Uri.parse('$base/auth/me'), headers: await _headers());
+    final res = await _get(Uri.parse('$base/auth/me'), headers: await _headers());
     final data = _parseResponse(res);
     final user = asMap(data['user']);
     final student = asMap(user?['student']);
@@ -382,7 +412,7 @@ class ApiService {
       final token = await getToken();
       if (token != null && token.isNotEmpty) {
         final base = await getBaseUrl();
-        await http.post(Uri.parse('$base/auth/logout'), headers: await _headers());
+        await _post(Uri.parse('$base/auth/logout'), headers: await _headers());
       }
     } catch (_) {}
     await clearToken();
@@ -392,7 +422,7 @@ class ApiService {
 
   Future<Map<String, dynamic>> getTodayAttendance() async {
     final base = await getBaseUrl();
-    final res = await http.get(Uri.parse('$base/attendance/today'), headers: await _headers());
+    final res = await _get(Uri.parse('$base/attendance/today'), headers: await _headers());
     return _parseResponse(res);
   }
 
@@ -401,6 +431,8 @@ class ApiService {
     required double latitude,
     required double longitude,
     required XFile photo,
+    double? gpsAccuracy,
+    bool isMocked = false,
     String? notes,
   }) async {
     final base = await getBaseUrl();
@@ -409,19 +441,22 @@ class ApiService {
     req.headers.addAll(await _headers());
     req.fields['latitude'] = latitude.toString();
     req.fields['longitude'] = longitude.toString();
+    if (gpsAccuracy != null && gpsAccuracy.isFinite) {
+      req.fields['gps_accuracy'] = gpsAccuracy.toStringAsFixed(1);
+    }
+    req.fields['is_mocked'] = isMocked ? '1' : '0';
     if (notes != null && notes.isNotEmpty) req.fields['notes'] = notes;
     final bytes = await photo.readAsBytes();
     req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: photo.name.isEmpty ? 'selfie.jpg' : photo.name));
 
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
   Future<Map<String, dynamic>> getAttendanceHistory({String? month}) async {
     final base = await getBaseUrl();
     final query = month != null ? '?month=$month' : '';
-    final res = await http.get(Uri.parse('$base/attendance/history$query'), headers: await _headers());
+    final res = await _get(Uri.parse('$base/attendance/history$query'), headers: await _headers());
     return _parseResponse(res);
   }
 
@@ -449,8 +484,7 @@ class ApiService {
       req.files.add(http.MultipartFile.fromBytes('attachment', bytes, filename: attachment.name.isEmpty ? 'lampiran.jpg' : attachment.name));
     }
 
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
@@ -471,20 +505,19 @@ class ApiService {
       final bytes = await attachment.readAsBytes();
       req.files.add(http.MultipartFile.fromBytes('attachment', bytes, filename: attachment.name.isEmpty ? 'lampiran.jpg' : attachment.name));
     }
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
   Future<Map<String, dynamic>> deleteLeave(int id) async {
     final base = await getBaseUrl();
-    final res = await http.delete(Uri.parse('$base/attendance/leave/$id'), headers: await _headers());
+    final res = await _delete(Uri.parse('$base/attendance/leave/$id'), headers: await _headers());
     return _parseResponse(res);
   }
 
   Future<List<dynamic>> getJournals() async {
     final base = await getBaseUrl();
-    final res = await http.get(Uri.parse('$base/student/journals'), headers: await _headers());
+    final res = await _get(Uri.parse('$base/student/journals'), headers: await _headers());
     return asList(_parseResponse(res)['data']);
   }
 
@@ -508,8 +541,7 @@ class ApiService {
       final bytes = await photo.readAsBytes();
       req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: photo.name.isEmpty ? 'jurnal.jpg' : photo.name));
     }
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
@@ -534,20 +566,19 @@ class ApiService {
       final bytes = await photo.readAsBytes();
       req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: photo.name.isEmpty ? 'jurnal.jpg' : photo.name));
     }
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
   Future<Map<String, dynamic>> deleteJournal(int id) async {
     final base = await getBaseUrl();
-    final res = await http.delete(Uri.parse('$base/student/journals/$id'), headers: await _headers());
+    final res = await _delete(Uri.parse('$base/student/journals/$id'), headers: await _headers());
     return _parseResponse(res);
   }
 
   Future<List<dynamic>> getProjects() async {
     final base = await getBaseUrl();
-    final res = await http.get(Uri.parse('$base/student/projects'), headers: await _headers());
+    final res = await _get(Uri.parse('$base/student/projects'), headers: await _headers());
     return asList(_parseResponse(res)['data']);
   }
 
@@ -569,8 +600,7 @@ class ApiService {
       final bytes = await file.readAsBytes();
       req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: file.name.isEmpty ? 'proyek.jpg' : file.name));
     }
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
@@ -593,31 +623,30 @@ class ApiService {
       final bytes = await file.readAsBytes();
       req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: file.name.isEmpty ? 'proyek.jpg' : file.name));
     }
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
   Future<Map<String, dynamic>> deleteProject(int id) async {
     final base = await getBaseUrl();
-    final res = await http.delete(Uri.parse('$base/student/projects/$id'), headers: await _headers());
+    final res = await _delete(Uri.parse('$base/student/projects/$id'), headers: await _headers());
     return _parseResponse(res);
   }
 
   Future<Map<String, dynamic>> getNotifications() async {
     final base = await getBaseUrl();
-    final res = await http.get(Uri.parse('$base/student/notifications'), headers: await _headers());
+    final res = await _get(Uri.parse('$base/student/notifications'), headers: await _headers());
     return _parseResponse(res);
   }
 
   Future<void> markNotificationsRead() async {
     final base = await getBaseUrl();
-    await http.post(Uri.parse('$base/student/notifications/read-all'), headers: await _headers());
+    await _post(Uri.parse('$base/student/notifications/read-all'), headers: await _headers());
   }
 
   Future<Map<String, dynamic>> getPayments() async {
     final base = await getBaseUrl();
-    final res = await http.get(Uri.parse('$base/student/payments'), headers: await _headers());
+    final res = await _get(Uri.parse('$base/student/payments'), headers: await _headers());
     return _parseResponse(res);
   }
 
@@ -633,8 +662,7 @@ class ApiService {
     final bytes = await proof.readAsBytes();
     req.files.add(http.MultipartFile.fromBytes('proof', bytes, filename: proof.name.isEmpty ? 'bukti.jpg' : proof.name));
 
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
@@ -649,8 +677,7 @@ class ApiService {
     final bytes = await proof.readAsBytes();
     req.files.add(http.MultipartFile.fromBytes('proof', bytes, filename: proof.name.isEmpty ? 'bukti-lunas.jpg' : proof.name));
 
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 
@@ -671,8 +698,7 @@ class ApiService {
       final safeName = hasExt ? photo.name : 'foto.jpg';
       req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: safeName));
     }
-    final streamed = await req.send();
-    final res = await http.Response.fromStream(streamed);
+    final res = await _sendMultipart(req);
     return _parseResponse(res);
   }
 }

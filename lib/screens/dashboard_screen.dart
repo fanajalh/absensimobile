@@ -37,8 +37,11 @@ class DashboardScreenState extends State<DashboardScreen> {
   bool _refreshingLocation = false;
   bool _submitting = false;
   DateTime _now = DateTime.now();
-  Timer? _clockTimer;
+  Duration _serverOffset = Duration.zero;
+  Timer? _minuteTimer;
   Timer? _notifTimer;
+
+  DateTime get _serverNow => DateTime.now().add(_serverOffset);
 
   @override
   void initState() {
@@ -48,10 +51,11 @@ class DashboardScreenState extends State<DashboardScreen> {
       'assets/characters/journal_notes.svg',
       'assets/characters/testimonial.svg',
     ]);
-    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+    // Only refresh dashboard once per minute for greeting/schedule unlock (live clock is isolated).
+    _minuteTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() => _now = _serverNow);
     });
-    _notifTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+    _notifTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       if (mounted) _pollNotifications();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -64,7 +68,7 @@ class DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
-    _clockTimer?.cancel();
+    _minuteTimer?.cancel();
     _notifTimer?.cancel();
     super.dispose();
   }
@@ -107,10 +111,19 @@ class DashboardScreenState extends State<DashboardScreen> {
         final st = item?['status']?.toString() ?? '';
         return st == 'BELUM' || st == 'PENDING';
       }).length;
-      final todayStr = '${_now.year}-${_now.month.toString().padLeft(2, '0')}-${_now.day.toString().padLeft(2, '0')}';
+      final rawServerTime = todayRes?['server_time']?.toString();
+      if (rawServerTime != null && rawServerTime.isNotEmpty) {
+        final parsed = DateTime.tryParse(rawServerTime);
+        if (parsed != null) {
+          _serverOffset = parsed.toLocal().difference(DateTime.now());
+        }
+      }
+      final syncedNow = _serverNow;
+      final todayStr = '${syncedNow.year}-${syncedNow.month.toString().padLeft(2, '0')}-${syncedNow.day.toString().padLeft(2, '0')}';
       final hasTodayJournal = journals.any((j) => ApiService.asMap(j)?['date']?.toString() == todayStr);
 
       setState(() {
+        _now = syncedNow;
         _user = ApiService.asMap(meRes?['user']);
         _todayData = todayRes;
         _journalsCount = journals.length;
@@ -200,6 +213,19 @@ class DashboardScreenState extends State<DashboardScreen> {
         return null;
       }
 
+      if (!kIsWeb && pos.accuracy > 120) {
+        if (mounted) {
+          setState(() => _position = null);
+          if (showErrors) {
+            AppTopToast.error(
+              context,
+              'Sinyal GPS kurang akurat (±${pos.accuracy.round()}m). Pindah ke area terbuka lalu coba lagi.',
+            );
+          }
+        }
+        return null;
+      }
+
       if (mounted) setState(() => _position = pos);
       return pos;
     } on TimeoutException {
@@ -217,6 +243,48 @@ class DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  DateTime? _parseTodayScheduleTime(String? raw, DateTime base) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final parts = raw.trim().split(':');
+    if (parts.length < 2) return null;
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return null;
+    return DateTime(base.year, base.month, base.day, h.clamp(0, 23), m.clamp(0, 59));
+  }
+
+  String _shortTime(String? raw, String fallback) {
+    final s = (raw ?? '').trim();
+    if (s.length >= 5) return s.substring(0, 5);
+    return fallback;
+  }
+
+  /// Validates schedule window using server-synced clock (immune to client clock tampering).
+  String? _scheduleWindowError({
+    required bool isCheckOut,
+    required Map<String, dynamic>? schedule,
+  }) {
+    if (schedule == null) return null;
+    final now = _serverNow;
+    if (isCheckOut) {
+      final outStart = _parseTodayScheduleTime(schedule['check_out_start']?.toString(), now);
+      if (outStart != null && now.isBefore(outStart)) {
+        return 'Belum waktunya absen pulang. Dibuka mulai pukul ${_shortTime(schedule['check_out_start']?.toString(), '16:00')} WIB.';
+      }
+      return null;
+    }
+
+    final inStart = _parseTodayScheduleTime(schedule['check_in_start']?.toString(), now);
+    final inEnd = _parseTodayScheduleTime(schedule['check_in_end']?.toString(), now);
+    if (inStart != null && now.isBefore(inStart)) {
+      return 'Absen masuk belum dibuka. Dimulai pukul ${_shortTime(schedule['check_in_start']?.toString(), '07:00')} WIB.';
+    }
+    if (inStart != null && inEnd != null && inEnd.isAfter(inStart) && now.isAfter(inEnd)) {
+      return 'Waktu absen masuk hari ini sudah berakhir (batas ${_shortTime(schedule['check_in_end']?.toString(), '09:00')} WIB).';
+    }
+    return null;
+  }
+
   Future<void> triggerCheckAction() async {
     final hasIn = _todayData?['has_checked_in'] == true;
     final hasOut = _todayData?['has_checked_out'] == true;
@@ -225,11 +293,17 @@ class DashboardScreenState extends State<DashboardScreen> {
       return;
     }
 
+    final schedule = ApiService.asMap(_todayData?['schedule']);
+    final windowErr = _scheduleWindowError(isCheckOut: hasIn, schedule: schedule);
+    if (windowErr != null) {
+      AppTopToast.error(context, windowErr);
+      return;
+    }
+
     final livePos = await _fetchLocation(showErrors: true);
     if (!mounted) return;
     if (livePos == null) return;
 
-    final schedule = ApiService.asMap(_todayData?['schedule']);
     final officeLat = ApiService.asDouble(schedule?['latitude']);
     final officeLng = ApiService.asDouble(schedule?['longitude']);
     final radiusMeters = ApiService.asDouble(schedule?['radius_meters']) ?? 100.0;
@@ -239,6 +313,13 @@ class DashboardScreenState extends State<DashboardScreen> {
     if (officeLat != null && officeLng != null) {
       final dist = Geolocator.distanceBetween(livePos.latitude, livePos.longitude, officeLat, officeLng);
       statusOk = dist <= radiusMeters;
+      if (!statusOk) {
+        AppTopToast.error(
+          context,
+          'Anda berada di luar radius kantor (${dist.round()}m dari batas ${radiusMeters.round()}m).',
+        );
+        return;
+      }
       statusLabel = 'GPS ±${livePos.accuracy.round()}m · Jarak ${_formatDistance(dist)}';
     }
 
@@ -261,13 +342,16 @@ class DashboardScreenState extends State<DashboardScreen> {
         latitude: livePos.latitude,
         longitude: livePos.longitude,
         photo: photo,
+        gpsAccuracy: livePos.accuracy,
+        isMocked: livePos.isMocked,
       );
       if (!mounted) return;
       final att = ApiService.asMap(res['attendance']) ?? ApiService.asMap(res['data']);
       final statusStr = att?['status']?.toString().toUpperCase() ?? '';
       final msgStr = res['message']?.toString() ?? '';
-      final isLate = statusStr == 'LATE' || msgStr.toLowerCase().contains('terlambat');
-      final nowTime = '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')} WIB';
+      final isLate = statusStr == 'LATE' || statusStr == 'TERLAMBAT' || msgStr.toLowerCase().contains('terlambat');
+      final synced = _serverNow;
+      final nowTime = '${synced.hour.toString().padLeft(2, '0')}:${synced.minute.toString().padLeft(2, '0')} WIB';
       NotificationService.instance.showServerNotification(
         id: hasIn ? 3002 : 3001,
         title: hasIn ? 'Absen Pulang Berhasil ✓' : 'Absen Masuk Berhasil ✓',
@@ -563,10 +647,9 @@ class DashboardScreenState extends State<DashboardScreen> {
     const dayNames = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
     final stripDays = List.generate(7, (i) => _now.subtract(Duration(days: 3 - i)));
-
-    final hh = _now.hour.toString().padLeft(2, '0');
-    final mm = _now.minute.toString().padLeft(2, '0');
-    final ss = _now.second.toString().padLeft(2, '0');
+    final windowErr = isDone ? null : _scheduleWindowError(isCheckOut: hasIn, schedule: schedule);
+    final checkOutTimeLabel = _shortTime(schedule?['check_out_start']?.toString(), '16:00');
+    final checkInTimeLabel = _shortTime(schedule?['check_in_start']?.toString(), '07:00');
 
     return CharacterRefreshIndicator(
       onRefresh: () => _loadAll(showFullLoader: false),
@@ -920,22 +1003,8 @@ class DashboardScreenState extends State<DashboardScreen> {
 
                             const SizedBox(height: 16),
 
-                            // Scoreboard-Style Lime Digital Clock Boxes (full width flush left & right)
-                            Row(
-                              children: [
-                                Expanded(child: _ScoreDigitBox(digits: hh)),
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 6),
-                                  child: Text(':', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
-                                ),
-                                Expanded(child: _ScoreDigitBox(digits: mm)),
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 6),
-                                  child: Text(':', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
-                                ),
-                                Expanded(child: _ScoreDigitBox(digits: ss, muted: true)),
-                              ],
-                            ),
+                            // Isolated live clock widget (rebuilds only digits every 1s, never the full Dashboard)
+                            _LiveScoreboardClock(serverOffset: _serverOffset),
 
                             const SizedBox(height: 16),
                             const Divider(height: 1),
@@ -994,8 +1063,18 @@ class DashboardScreenState extends State<DashboardScreen> {
                         height: 52,
                         label: _submitting
                             ? 'Mengirim presensi...'
-                            : (isDone ? 'Presensi Hari Ini Selesai' : (hasIn ? 'Absen Pulang Sekarang' : 'Absen Masuk Sekarang')),
-                        icon: isDone ? Icons.check_rounded : Icons.camera_alt_rounded,
+                            : (isDone
+                                ? 'Presensi Hari Ini Selesai'
+                                : (windowErr != null
+                                    ? (hasIn
+                                        ? 'Pulang Dibuka $checkOutTimeLabel WIB'
+                                        : (windowErr.contains('berakhir')
+                                            ? 'Absen Masuk Ditutup'
+                                            : 'Masuk Dibuka $checkInTimeLabel WIB'))
+                                    : (hasIn ? 'Absen Pulang Sekarang' : 'Absen Masuk Sekarang'))),
+                        icon: isDone
+                            ? Icons.check_rounded
+                            : (windowErr != null ? Icons.schedule_rounded : Icons.camera_alt_rounded),
                         loading: _submitting,
                         disabled: isDone,
                         onTap: triggerCheckAction,
@@ -1331,6 +1410,8 @@ class _AttendancePreviewTile extends StatelessWidget {
                         photoUrl!,
                         width: 38,
                         height: 38,
+                        cacheWidth: 120,
+                        gaplessPlayback: true,
                         fit: BoxFit.cover,
                         errorBuilder: (_, _, _) => Icon(Icons.verified_rounded, color: accent, size: 20),
                       )
@@ -1392,6 +1473,70 @@ class _AttendancePreviewTile extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Isolated 1-second server-synced digital clock so DashboardScreen doesn't rebuild 60x/min.
+class _LiveScoreboardClock extends StatefulWidget {
+  const _LiveScoreboardClock({required this.serverOffset});
+  final Duration serverOffset;
+
+  @override
+  State<_LiveScoreboardClock> createState() => _LiveScoreboardClockState();
+}
+
+class _LiveScoreboardClockState extends State<_LiveScoreboardClock> {
+  late DateTime _tick;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = DateTime.now().add(widget.serverOffset);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() => _tick = DateTime.now().add(widget.serverOffset));
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveScoreboardClock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.serverOffset != widget.serverOffset) {
+      _tick = DateTime.now().add(widget.serverOffset);
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hh = _tick.hour.toString().padLeft(2, '0');
+    final mm = _tick.minute.toString().padLeft(2, '0');
+    final ss = _tick.second.toString().padLeft(2, '0');
+
+    return RepaintBoundary(
+      child: Row(
+        children: [
+          Expanded(child: _ScoreDigitBox(digits: hh)),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6),
+            child: Text(':', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
+          ),
+          Expanded(child: _ScoreDigitBox(digits: mm)),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 6),
+            child: Text(':', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
+          ),
+          Expanded(child: _ScoreDigitBox(digits: ss, muted: true)),
+        ],
       ),
     );
   }
