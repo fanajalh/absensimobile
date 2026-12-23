@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:camera/camera.dart' show XFile;
@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../screens/selfie_camera_screen.dart';
+import 'api_service.dart';
 import 'avatar_store.dart';
 import 'theme.dart';
 
@@ -449,7 +450,6 @@ class AppEmptyStateCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(26),
-        boxShadow: AppShadows.softCard,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1645,6 +1645,7 @@ class _AvatarPickerSheetState extends State<_AvatarPickerSheet> {
       final bytes = await captured.readAsBytes();
       if (bytes.isEmpty) return;
       await AvatarStore.instance.setCustomPhoto(bytes);
+      unawaited(ApiService.instance.updateAvatar(photo: captured).catchError((_) {}));
       if (mounted) Navigator.pop(context);
     } catch (_) {
       if (mounted) {
@@ -1773,6 +1774,7 @@ class _AvatarPickerSheetState extends State<_AvatarPickerSheet> {
                           onTap: () async {
                             HapticFeedback.selectionClick();
                             await AvatarStore.instance.selectPreset(preset.id);
+                            unawaited(ApiService.instance.updateAvatar(preset: preset.id).catchError((_) {}));
                           },
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 160),
@@ -2434,12 +2436,13 @@ class _TopToastOverlayState extends State<_TopToastOverlay>
   }
 }
 
-/// Full-screen GoPay-style attendance success celebration screen.
-Future<void> showAttendanceSuccessDialog(
+/// Full-screen GoPay-style success celebration screen (shared for attendance, upload bukti, approval, etc.).
+Future<void> showActionSuccessDialog(
   BuildContext context, {
-  required bool isCheckOut,
-  String? subtitle,
-  bool isLate = false,
+  required String badge,
+  required String title,
+  required String subtitle,
+  String buttonLabel = 'Selesai',
 }) async {
   HapticFeedback.mediumImpact();
 
@@ -2448,10 +2451,11 @@ Future<void> showAttendanceSuccessDialog(
       opaque: true,
       transitionDuration: const Duration(milliseconds: 300),
       reverseTransitionDuration: const Duration(milliseconds: 220),
-      pageBuilder: (routeCtx, _, _) => _AttendanceSuccessFullScreen(
-        isCheckOut: isCheckOut,
+      pageBuilder: (routeCtx, _, _) => _ActionSuccessFullScreen(
+        badge: badge,
+        title: title,
         subtitle: subtitle,
-        isLate: isLate,
+        buttonLabel: buttonLabel,
       ),
       transitionsBuilder: (_, anim, _, child) {
         final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
@@ -2470,22 +2474,51 @@ Future<void> showAttendanceSuccessDialog(
   );
 }
 
-class _AttendanceSuccessFullScreen extends StatefulWidget {
-  const _AttendanceSuccessFullScreen({
-    required this.isCheckOut,
-    this.subtitle,
-    this.isLate = false,
-  });
+/// Full-screen GoPay-style attendance success celebration screen.
+Future<void> showAttendanceSuccessDialog(
+  BuildContext context, {
+  required bool isCheckOut,
+  String? subtitle,
+  bool isLate = false,
+}) async {
+  final headline = isCheckOut
+      ? 'Terima kasih sudah\nabsen pulang hari ini!'
+      : (isLate
+          ? 'Absen masuk berhasil\ndicatat hari ini!'
+          : 'Terima kasih sudah\nabsen tepat waktu!');
 
-  final bool isCheckOut;
-  final String? subtitle;
-  final bool isLate;
+  final subtext = subtitle?.trim().isNotEmpty == true
+      ? subtitle!
+      : (isCheckOut
+          ? 'Aktivitas PKL hari ini selesai. Hati-hati di jalan!'
+          : 'Semangat menjalani aktivitas PKL hari ini di Griyasoft.');
 
-  @override
-  State<_AttendanceSuccessFullScreen> createState() => _AttendanceSuccessFullScreenState();
+  await showActionSuccessDialog(
+    context,
+    badge: isCheckOut ? 'ABSEN PULANG' : 'ABSEN MASUK',
+    title: headline,
+    subtitle: subtext,
+  );
 }
 
-class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScreen>
+class _ActionSuccessFullScreen extends StatefulWidget {
+  const _ActionSuccessFullScreen({
+    required this.badge,
+    required this.title,
+    required this.subtitle,
+    required this.buttonLabel,
+  });
+
+  final String badge;
+  final String title;
+  final String subtitle;
+  final String buttonLabel;
+
+  @override
+  State<_ActionSuccessFullScreen> createState() => _ActionSuccessFullScreenState();
+}
+
+class _ActionSuccessFullScreenState extends State<_ActionSuccessFullScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl;
   late final Animation<double> _ringScale;
@@ -2524,18 +2557,6 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
     final topPad = MediaQuery.paddingOf(context).top;
     final bottomPad = MediaQuery.paddingOf(context).bottom;
 
-    final headline = widget.isCheckOut
-        ? 'Terima kasih sudah\nabsen pulang hari ini!'
-        : (widget.isLate
-            ? 'Absen masuk berhasil\ndicatat hari ini!'
-            : 'Terima kasih sudah\nabsen tepat waktu!');
-
-    final subtext = widget.subtitle?.trim().isNotEmpty == true
-        ? widget.subtitle!
-        : (widget.isCheckOut
-            ? 'Aktivitas PKL hari ini selesai. Hati-hati di jalan!'
-            : 'Semangat menjalani aktivitas PKL hari ini di Griyasoft.');
-
     return Scaffold(
       backgroundColor: AppColors.primary,
       body: SafeArea(
@@ -2561,7 +2582,7 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
                           const Icon(Icons.verified_rounded, size: 15, color: AppColors.lime),
                           const SizedBox(width: 6),
                           Text(
-                            widget.isCheckOut ? 'ABSEN PULANG' : 'ABSEN MASUK',
+                            widget.badge,
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 11,
@@ -2620,7 +2641,7 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
                   child: Column(
                     children: [
                       Text(
-                        headline,
+                        widget.title,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Colors.white,
@@ -2632,7 +2653,7 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        subtext,
+                        widget.subtitle,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           color: Color(0xFFDCEBFF),
@@ -2655,9 +2676,9 @@ class _AttendanceSuccessFullScreenState extends State<_AttendanceSuccessFullScre
                       borderRadius: BorderRadius.circular(999),
                     ),
                     alignment: Alignment.center,
-                    child: const Text(
-                      'Selesai',
-                      style: TextStyle(
+                    child: Text(
+                      widget.buttonLabel,
+                      style: const TextStyle(
                         color: AppColors.charcoal,
                         fontSize: 15.5,
                         fontWeight: FontWeight.w900,
@@ -2694,7 +2715,7 @@ Future<void> showFullScreenImageViewer(
       transitionDuration: const Duration(milliseconds: 220),
       reverseTransitionDuration: const Duration(milliseconds: 180),
       pageBuilder: (ctx, _, _) => _FullScreenImagePage(
-        imageUrl: hasUrl ? imageUrl.trim() : null,
+        imageUrl: hasUrl ? ApiService.instance.resolveMediaUrl(imageUrl) : null,
         imageBytes: hasBytes ? imageBytes : null,
         title: title,
         subtitle: subtitle,

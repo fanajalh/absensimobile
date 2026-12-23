@@ -45,11 +45,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _OnboardingSlide(
       assetPath: 'assets/characters/journal.svg',
       headlineLime: 'Logbook &',
-      headlineWhite: 'Proyek PKL',
+      headlineWhite: 'Laporan PKL',
       eyebrow: 'Daily Report',
-      sheetTitle: 'Jurnal, Proyek & Tagihan',
-      sheetSubtitle: 'Upload karya & bukti bayar langsung ke pembimbing',
-      sheetIcon: Icons.folder_open_rounded,
+      sheetTitle: 'Jurnal Harian & Tagihan',
+      sheetSubtitle: 'Catat kegiatan harian & bukti bayar langsung ke pembimbing',
+      sheetIcon: Icons.menu_book_rounded,
     ),
     _OnboardingSlide(
       assetPath: 'assets/characters/ready.svg',

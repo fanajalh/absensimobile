@@ -45,7 +45,8 @@ class ApiService {
       }
       return 'http://127.0.0.1:8000/api/v1';
     }
-    return 'http://10.0.2.2:8000/api/v1';
+    // Production API fallback (override locally via --dart-define=API_BASE_URL=...).
+    return 'https://absensi.allfanajalh.web.id/api/v1';
   }
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
@@ -182,6 +183,39 @@ class ApiService {
     final cleaned = url.trim().replaceAll(RegExp(r'/+$'), '');
     _cachedBaseUrl = cleaned;
     await _safeWrite(_baseUrlKey, cleaned);
+  }
+
+  /// Normalizes backend media URLs so local dev `localhost`/`127.0.0.1` URLs
+  /// resolve against the active API host (e.g. `192.168.x.x:8000` or prod domain).
+  String resolveMediaUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.isEmpty) return trimmed;
+    final activeBase = _cachedBaseUrl ?? defaultBaseUrl;
+    final baseUri = Uri.tryParse(activeBase);
+    if (baseUri == null || baseUri.host.isEmpty) return trimmed;
+    final origin = '${baseUri.scheme}://${baseUri.host}${baseUri.hasPort ? ':${baseUri.port}' : ''}';
+
+    if (trimmed.startsWith('/')) {
+      return '$origin$trimmed';
+    }
+
+    final mediaUri = Uri.tryParse(trimmed);
+    if (mediaUri == null || !mediaUri.hasScheme) {
+      return '$origin/${trimmed.replaceFirst(RegExp(r'^/+'), '')}';
+    }
+
+    final isLocalHost = mediaUri.host == 'localhost' ||
+        mediaUri.host == '127.0.0.1' ||
+        mediaUri.host == '10.0.2.2';
+    if (isLocalHost && baseUri.host != mediaUri.host) {
+      return mediaUri.replace(
+        scheme: baseUri.scheme,
+        host: baseUri.host,
+        port: baseUri.hasPort ? baseUri.port : null,
+      ).toString();
+    }
+
+    return trimmed;
   }
 
   Future<String?> getToken() async {
@@ -391,6 +425,11 @@ class ApiService {
     if (gender != null && gender.isNotEmpty) {
       await AvatarStore.instance.setGender(gender);
     }
+    final serverAvatar = user?['avatar']?.toString();
+    if (serverAvatar != null &&
+        AvatarStore.presets.any((p) => p.id == serverAvatar)) {
+      await AvatarStore.instance.selectPreset(serverAvatar);
+    }
     return data;
   }
 
@@ -404,7 +443,40 @@ class ApiService {
     if (gender != null && gender.isNotEmpty) {
       await AvatarStore.instance.setGender(gender);
     }
+    final serverAvatar = user?['avatar']?.toString();
+    if (serverAvatar != null &&
+        AvatarStore.presets.any((p) => p.id == serverAvatar)) {
+      await AvatarStore.instance.selectPreset(serverAvatar);
+    }
     return data;
+  }
+
+  Future<void> updateAvatar({String? preset, XFile? photo}) async {
+    final token = await getToken();
+    if (token == null || token.isEmpty) return;
+    final base = await getBaseUrl();
+    if (photo != null) {
+      final req = http.MultipartRequest('POST', Uri.parse('$base/student/avatar'))
+        ..headers.addAll(await _headers());
+      final bytes = await photo.readAsBytes();
+      req.files.add(http.MultipartFile.fromBytes(
+        'photo',
+        bytes,
+        filename: photo.name.isEmpty ? 'avatar.jpg' : photo.name,
+      ));
+      final streamed = await _client.send(req).timeout(const Duration(seconds: 25));
+      final res = await http.Response.fromStream(streamed);
+      _parseResponse(res);
+      return;
+    }
+    if (preset != null && preset.isNotEmpty) {
+      final res = await _post(
+        Uri.parse('$base/student/avatar'),
+        headers: await _headers(),
+        body: jsonEncode({'preset': preset}),
+      );
+      _parseResponse(res);
+    }
   }
 
   Future<void> logout() async {
@@ -573,63 +645,6 @@ class ApiService {
   Future<Map<String, dynamic>> deleteJournal(int id) async {
     final base = await getBaseUrl();
     final res = await _delete(Uri.parse('$base/student/journals/$id'), headers: await _headers());
-    return _parseResponse(res);
-  }
-
-  Future<List<dynamic>> getProjects() async {
-    final base = await getBaseUrl();
-    final res = await _get(Uri.parse('$base/student/projects'), headers: await _headers());
-    return asList(_parseResponse(res)['data']);
-  }
-
-  Future<Map<String, dynamic>> submitProject({
-    required String name,
-    required String description,
-    String? category,
-    String? projectUrl,
-    XFile? file,
-  }) async {
-    final base = await getBaseUrl();
-    final req = http.MultipartRequest('POST', Uri.parse('$base/student/projects'));
-    req.headers.addAll(await _headers());
-    req.fields['name'] = name;
-    req.fields['description'] = description;
-    if (category != null && category.trim().isNotEmpty) req.fields['category'] = category.trim();
-    if (projectUrl != null && projectUrl.trim().isNotEmpty) req.fields['project_url'] = projectUrl.trim();
-    if (file != null) {
-      final bytes = await file.readAsBytes();
-      req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: file.name.isEmpty ? 'proyek.jpg' : file.name));
-    }
-    final res = await _sendMultipart(req);
-    return _parseResponse(res);
-  }
-
-  Future<Map<String, dynamic>> updateProject({
-    required int id,
-    required String name,
-    required String description,
-    String? category,
-    String? projectUrl,
-    XFile? file,
-  }) async {
-    final base = await getBaseUrl();
-    final req = http.MultipartRequest('POST', Uri.parse('$base/student/projects/$id'));
-    req.headers.addAll(await _headers());
-    req.fields['name'] = name;
-    req.fields['description'] = description;
-    if (category != null && category.trim().isNotEmpty) req.fields['category'] = category.trim();
-    if (projectUrl != null) req.fields['project_url'] = projectUrl.trim();
-    if (file != null) {
-      final bytes = await file.readAsBytes();
-      req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: file.name.isEmpty ? 'proyek.jpg' : file.name));
-    }
-    final res = await _sendMultipart(req);
-    return _parseResponse(res);
-  }
-
-  Future<Map<String, dynamic>> deleteProject(int id) async {
-    final base = await getBaseUrl();
-    final res = await _delete(Uri.parse('$base/student/projects/$id'), headers: await _headers());
     return _parseResponse(res);
   }
 

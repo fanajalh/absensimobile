@@ -11,7 +11,7 @@ import 'journal_screen.dart';
 import 'student_modules_screens.dart';
 
 /// Jet-Black Floating Pill Dock with Acid-Lime Active Pill + Electric-Blue Center Camera CTA.
-/// Automatically enforces Pending Approval gating across Home, Tagihan, Proyek, and Camera,
+/// Automatically enforces Pending Approval gating across Home, Jurnal, and Camera,
 /// while keeping Setting accessible until Admin approves the student account.
 class MainShell extends StatefulWidget {
   final bool initialPending;
@@ -25,6 +25,7 @@ class _MainShellState extends State<MainShell> {
   int _index = 0;
   final Set<int> _visitedTabs = {0};
   bool _isPending = false;
+  bool _isAlumni = false;
   bool _checkingApproval = false;
   bool _statusLoaded = false;
   Map<String, dynamic>? _pendingProfile;
@@ -38,7 +39,6 @@ class _MainShellState extends State<MainShell> {
     CharacterIllustration.precache(const [
       'assets/characters/pending_approval.svg',
       'assets/characters/payments.svg',
-      'assets/characters/projects.svg',
     ]);
     _initApprovalState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -62,7 +62,18 @@ class _MainShellState extends State<MainShell> {
         final user = ApiService.asMap(res['user']);
         final student = ApiService.asMap(user?['student']);
         final status = (student?['status']?.toString() ?? 'APPROVED').toUpperCase();
-        if (status != 'APPROVED') {
+        if (status == 'COMPLETED') {
+          await ApiService.instance.clearPendingProfile();
+          if (mounted) {
+            setState(() {
+              _isPending = false;
+              _isAlumni = true;
+              _pendingProfile = null;
+              _statusLoaded = true;
+            });
+          }
+          return;
+        } else if (status != 'APPROVED') {
           final merged = {
             ...?savedPending,
             'name': user?['name']?.toString() ?? savedPending?['name'] ?? '',
@@ -80,6 +91,7 @@ class _MainShellState extends State<MainShell> {
           if (mounted) {
             setState(() {
               _isPending = true;
+              _isAlumni = false;
               _pendingProfile = merged;
               _statusLoaded = true;
             });
@@ -90,6 +102,7 @@ class _MainShellState extends State<MainShell> {
           if (mounted) {
             setState(() {
               _isPending = false;
+              _isAlumni = false;
               _pendingProfile = null;
               _statusLoaded = true;
             });
@@ -130,9 +143,12 @@ class _MainShellState extends State<MainShell> {
           _isPending = false;
           _pendingProfile = null;
         });
-        if (showFeedback) {
-          AppTopToast.success(context, 'Selamat! Akun PKL kamu sudah disetujui (Approved).');
-        }
+        await showActionSuccessDialog(
+          context,
+          badge: 'AKUN DISETUJUI',
+          title: 'Selamat! Akun PKL\nkamu sudah aktif!',
+          subtitle: 'Pendaftaran PKL kamu telah disetujui Admin. Sekarang kamu bisa absen, isi jurnal, dan akses semua fitur.',
+        );
       } else {
         final refreshed = await ApiService.instance.getPendingProfile();
         if (mounted) setState(() => _pendingProfile = refreshed ?? _pendingProfile);
@@ -163,6 +179,10 @@ class _MainShellState extends State<MainShell> {
     HapticFeedback.mediumImpact();
     if (_isPending) {
       AppTopToast.info(context, 'Presensi belum dapat digunakan sampai akun kamu disetujui (Approved) Admin.');
+      return;
+    }
+    if (_isAlumni) {
+      AppTopToast.info(context, 'Kamu sudah berstatus Alumni. Fitur absensi sudah ditutup.');
       return;
     }
     if (_index != 0) {
@@ -210,10 +230,10 @@ class _MainShellState extends State<MainShell> {
                 : const SizedBox.shrink(),
             _visitedTabs.contains(2)
                 ? _PendingLockedFeatureTab(
-                    headerTitle: 'Proyek PKL',
-                    assetPath: 'assets/characters/projects.svg',
-                    featureLabel: 'Proyek & Karya PKL',
-                    description: 'Halaman proyek & upload karya belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
+                    headerTitle: 'Izin & Sakit',
+                    assetPath: 'assets/characters/leave.svg',
+                    featureLabel: 'Pengajuan Izin & Sakit',
+                    description: 'Halaman pengajuan izin dan sakit belum dapat digunakan sampai akun PKL kamu disetujui (Approved) oleh Admin.',
                     checking: _checkingApproval,
                     onRecheck: _recheckApproval,
                     onOpenSettings: () => _selectTab(3),
@@ -230,9 +250,9 @@ class _MainShellState extends State<MainShell> {
                 : const SizedBox.shrink(),
           ]
         : [
-            DashboardScreen(key: _dashboardKey, onSelectTab: _selectTab),
+            DashboardScreen(key: _dashboardKey, onSelectTab: _selectTab, isAlumni: _isAlumni),
             _visitedTabs.contains(1) ? const JournalScreen(asPushedPage: false) : const SizedBox.shrink(),
-            _visitedTabs.contains(2) ? const ProjectsScreen(embeddedInTab: true) : const SizedBox.shrink(),
+            _visitedTabs.contains(2) ? const LeaveScreen(asPushedPage: false) : const SizedBox.shrink(),
             _visitedTabs.contains(3) ? SettingsScreen(onSelectTab: _selectTab) : const SizedBox.shrink(),
           ];
 
@@ -274,9 +294,11 @@ class _MainShellState extends State<MainShell> {
                       locked: _isPending,
                       onTap: () => _selectTab(1),
                     ),
-                    // Focal Center Camera Button (Locked while Pending)
+                    // Focal Center Camera Button (Locked while Pending or Alumni)
                     Tooltip(
-                      message: _isPending ? 'Menunggu Approval Admin' : 'Absen Selfie GPS',
+                      message: _isPending
+                          ? 'Menunggu Approval Admin'
+                          : (_isAlumni ? 'Status Alumni — Absen Ditutup' : 'Absen Selfie GPS'),
                       child: BouncyTap(
                         onTap: _triggerCenterSelfie,
                         scaleDown: 0.9,
@@ -284,24 +306,26 @@ class _MainShellState extends State<MainShell> {
                           width: 52,
                           height: 52,
                           decoration: BoxDecoration(
-                            color: _isPending ? AppColors.charcoalSoft : AppColors.primary,
+                            color: (_isPending || _isAlumni) ? AppColors.charcoalSoft : AppColors.primary,
                             shape: BoxShape.circle,
                             border: Border.all(
-                              color: _isPending ? AppColors.textMuted : AppColors.lime,
+                              color: (_isPending || _isAlumni) ? AppColors.textMuted : AppColors.lime,
                               width: 2.2,
                             ),
                           ),
                           child: Icon(
-                            _isPending ? Icons.lock_rounded : Icons.camera_alt_rounded,
-                            color: _isPending ? AppColors.textMuted : Colors.white,
-                            size: _isPending ? 21 : 23,
+                            _isPending
+                                ? Icons.lock_rounded
+                                : (_isAlumni ? Icons.school_rounded : Icons.camera_alt_rounded),
+                            color: (_isPending || _isAlumni) ? AppColors.textMuted : Colors.white,
+                            size: (_isPending || _isAlumni) ? 21 : 23,
                           ),
                         ),
                       ),
                     ),
                     _DarkDockPill(
-                      label: 'Proyek',
-                      icon: Icons.folder_open_rounded,
+                      label: 'Izin',
+                      icon: Icons.event_note_rounded,
                       selected: _index == 2,
                       locked: _isPending,
                       onTap: () => _selectTab(2),

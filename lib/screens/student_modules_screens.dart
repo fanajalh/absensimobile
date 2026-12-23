@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
@@ -12,10 +12,10 @@ import '../core/notification_service.dart';
 import '../core/theme.dart';
 import '../core/update_checker.dart';
 import '../core/widgets.dart';
+import 'app_guide_screen.dart';
 import 'attendance_history_screen.dart';
 import 'journal_screen.dart';
 import 'login_screen.dart';
-import 'onboarding_screen.dart';
 
 // ============================================================================
 // 0. PETA LOKASI KANTOR (Sama persis dengan Web: Google Maps + Radius transparan)
@@ -516,7 +516,6 @@ class _LeaveScreenState extends State<LeaveScreen> {
                                     decoration: BoxDecoration(
                                       color: Colors.white,
                                       borderRadius: BorderRadius.circular(24),
-                                      boxShadow: AppShadows.softCard,
                                     ),
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -688,7 +687,13 @@ class _LeaveFormPageState extends State<_LeaveFormPage> {
               attachment: _attachment,
             );
       if (!mounted) return;
-      AppTopToast.success(context, res['message']?.toString() ?? 'Terkirim!');
+      await showActionSuccessDialog(
+        context,
+        badge: 'PENGAJUAN IZIN',
+        title: 'Pengajuan berhasil\ndikirim!',
+        subtitle: res['message']?.toString() ?? 'Pengajuan kamu telah dikirim dan menunggu review Admin.',
+      );
+      if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
       if (mounted) AppTopToast.error(context, e.toString());
@@ -909,481 +914,6 @@ class _LeaveFormPageState extends State<_LeaveFormPage> {
 }
 
 // ============================================================================
-// 2. PROYEK PKL (Open-Source Human Character Hero & Empty State)
-// ============================================================================
-class ProjectsScreen extends StatefulWidget {
-  final bool embeddedInTab;
-  const ProjectsScreen({super.key, this.embeddedInTab = false});
-
-  @override
-  State<ProjectsScreen> createState() => _ProjectsScreenState();
-}
-
-class _ProjectsScreenState extends State<ProjectsScreen> {
-  List<dynamic> _projects = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    CharacterIllustration.precache(const ['assets/characters/projects.svg']);
-    _load();
-  }
-
-  Future<void> _load({bool showFullLoader = true}) async {
-    if (showFullLoader && mounted) setState(() => _loading = true);
-    try {
-      final list = await ApiService.instance.getProjects();
-      if (mounted) setState(() => _projects = list);
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _openProjectForm({Map<String, dynamic>? initial}) async {
-    final saved = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(builder: (_) => _ProjectFormPage(initialProject: initial)),
-    );
-    if (saved == true) _load(showFullLoader: false);
-  }
-
-  Future<void> _deleteProject(Map<String, dynamic> p) async {
-    final id = ApiService.asInt(p['id']);
-    if (id <= 0) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Hapus Proyek?', style: TextStyle(fontWeight: FontWeight.w800)),
-        content: Text('Proyek "${p['name'] ?? '-'}" akan dihapus permanen.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.rose),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Hapus'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    try {
-      final res = await ApiService.instance.deleteProject(id);
-      if (!mounted) return;
-      AppTopToast.success(context, res['message']?.toString() ?? 'Proyek dihapus.');
-      _load(showFullLoader: false);
-    } catch (e) {
-      if (mounted) AppTopToast.error(context, e.toString());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final items = _projects
-        .map((p) => ApiService.asMap(p))
-        .whereType<Map<String, dynamic>>()
-        .toList();
-
-    final body = MobileMaxWidth(
-      child: _loading
-          ? const Center(child: AppLoadingIndicator())
-          : CharacterRefreshIndicator(
-              onRefresh: () => _load(showFullLoader: false),
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: EdgeInsets.only(bottom: widget.embeddedInTab ? 104 : 28),
-                children: [
-                  AppBlueHeader(
-                    borderRadius: 32,
-                    padding: EdgeInsets.fromLTRB(
-                      18,
-                      widget.embeddedInTab ? (MediaQuery.paddingOf(context).top + 16) : 6,
-                      18,
-                      22,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (widget.embeddedInTab) ...[
-                          const Text('Proyek PKL', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: -0.5)),
-                          const SizedBox(height: 14),
-                        ],
-                        Container(
-                          padding: const EdgeInsets.all(15),
-                          decoration: BoxDecoration(color: AppColors.lime, borderRadius: BorderRadius.circular(24)),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 56,
-                                height: 54,
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: const CharacterIllustration(
-                                  assetPath: 'assets/characters/projects.svg',
-                                  onBlueSurface: false,
-                                  fallbackIcon: Icons.folder_open_rounded,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text('${items.length} Tugas & Karya', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3)),
-                                    const Text('Semua pengumpulan proyek tercatat', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.charcoal)),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              BouncyTap(
-                                onTap: () => _openProjectForm(),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                  decoration: BoxDecoration(color: AppColors.charcoal, borderRadius: BorderRadius.circular(999)),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.add_rounded, color: AppColors.lime, size: 17),
-                                      SizedBox(width: 4),
-                                      Text('Upload', style: TextStyle(color: AppColors.lime, fontSize: 12, fontWeight: FontWeight.w800)),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        if (items.isEmpty)
-                          AppEmptyStateCard(
-                            assetPath: 'assets/characters/projects.svg',
-                            title: 'Belum ada proyek PKL',
-                            subtitle: 'Upload hasil karya atau tugas proyek kamu supaya bisa direview oleh mentor.',
-                            actionLabel: 'Upload Proyek Sekarang',
-                            onAction: () => _openProjectForm(),
-                          )
-                        else
-                          for (var i = 0; i < items.length; i++) ...[
-                            Builder(builder: (_) {
-                              final p = items[i];
-                              final url = p['project_url']?.toString().trim() ?? '';
-                              final desc = p['description']?.toString().trim() ?? '';
-                              return Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(24),
-                                  boxShadow: AppShadows.softCard,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 44,
-                                          height: 44,
-                                          decoration: const BoxDecoration(color: AppColors.surfaceSoft, shape: BoxShape.circle),
-                                          child: const Icon(Icons.code_rounded, color: AppColors.primary, size: 21),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(p['name']?.toString() ?? '-', style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: AppColors.charcoal)),
-                                              Text('${p['client'] ?? 'Internal'} · ${p['category'] ?? 'Tugas'}', style: const TextStyle(fontSize: 11.5, color: AppColors.textMuted)),
-                                            ],
-                                          ),
-                                        ),
-                                        if (p['is_owner'] == true) ...[
-                                          IconButton(
-                                            visualDensity: VisualDensity.compact,
-                                            icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
-                                            onPressed: () => _openProjectForm(initial: p),
-                                          ),
-                                          IconButton(
-                                            visualDensity: VisualDensity.compact,
-                                            icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.rose),
-                                            onPressed: () => _deleteProject(p),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                                    if (desc.isNotEmpty) ...[
-                                      const SizedBox(height: 10),
-                                      Text(desc, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.textMuted, height: 1.45)),
-                                    ],
-                                    if (url.isNotEmpty) ...[
-                                      const SizedBox(height: 10),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                                        decoration: BoxDecoration(color: AppColors.surfaceSoft, borderRadius: BorderRadius.circular(12)),
-                                        child: Row(
-                                          children: [
-                                            const Icon(Icons.link_rounded, size: 15, color: AppColors.primary),
-                                            const SizedBox(width: 6),
-                                            Expanded(child: Text(url, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.primary))),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              );
-                            }),
-                            if (i < items.length - 1) const SizedBox(height: 10),
-                          ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-    );
-
-    if (widget.embeddedInTab) return body;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Proyek PKL')),
-      body: body,
-    );
-  }
-}
-
-class _ProjectFormPage extends StatefulWidget {
-  const _ProjectFormPage({this.initialProject});
-  final Map<String, dynamic>? initialProject;
-
-  @override
-  State<_ProjectFormPage> createState() => _ProjectFormPageState();
-}
-
-class _ProjectFormPageState extends State<_ProjectFormPage> {
-  final _nameCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  final _urlCtrl = TextEditingController();
-  String _category = 'Web App';
-  XFile? _file;
-  Uint8List? _fileBytes;
-  bool _submitting = false;
-
-  bool get _isEdit => widget.initialProject != null;
-
-  @override
-  void initState() {
-    super.initState();
-    final init = widget.initialProject;
-    if (init != null) {
-      _nameCtrl.text = init['name']?.toString() ?? '';
-      _descCtrl.text = init['description']?.toString() ?? '';
-      _urlCtrl.text = init['project_url']?.toString() ?? '';
-      final cat = init['category']?.toString();
-      if (cat != null && cat.isNotEmpty) _category = cat;
-    }
-  }
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _descCtrl.dispose();
-    _urlCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _submit() async {
-    if (_nameCtrl.text.trim().isEmpty || _descCtrl.text.trim().isEmpty) {
-      AppTopToast.error(context, 'Judul dan deskripsi proyek wajib diisi.');
-      return;
-    }
-    setState(() => _submitting = true);
-    try {
-      final res = _isEdit
-          ? await ApiService.instance.updateProject(
-              id: ApiService.asInt(widget.initialProject!['id']),
-              name: _nameCtrl.text.trim(),
-              description: _descCtrl.text.trim(),
-              category: _category,
-              projectUrl: _urlCtrl.text.trim(),
-              file: _file,
-            )
-          : await ApiService.instance.submitProject(
-              name: _nameCtrl.text.trim(),
-              description: _descCtrl.text.trim(),
-              category: _category,
-              projectUrl: _urlCtrl.text.trim(),
-              file: _file,
-            );
-      if (!mounted) return;
-      AppTopToast.success(context, res['message']?.toString() ?? 'Proyek tersimpan!');
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (mounted) AppTopToast.error(context, e.toString());
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(_isEdit ? 'Edit Proyek' : 'Upload Proyek')),
-      body: MobileMaxWidth(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppTextField(
-                    controller: _nameCtrl,
-                    label: 'JUDUL PROYEK',
-                    requiredMark: true,
-                    prefixIcon: Icons.work_outline_rounded,
-                    hintText: 'Nama proyek yang dikerjakan',
-                    textCapitalization: TextCapitalization.words,
-                    textInputAction: TextInputAction.next,
-                  ),
-                  const SizedBox(height: 15),
-                  const Text('KATEGORI', style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textMuted, letterSpacing: 0.35)),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: ['Web App', 'Mobile App', 'UI/UX', 'Portofolio'].map((cat) {
-                      final value = cat == 'Portofolio' ? 'Portofolio PKL' : cat;
-                      final active = _category == value;
-                      return BouncyTap(
-                        onTap: () => setState(() => _category = value),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: active ? AppColors.charcoal : AppColors.surfaceInput,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: active ? AppColors.charcoal : AppColors.hairline,
-                            ),
-                          ),
-                          child: Text(cat, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: active ? AppColors.lime : AppColors.textMuted)),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 15),
-                  AppTextField(
-                    controller: _descCtrl,
-                    label: 'DESKRIPSI',
-                    requiredMark: true,
-                    prefixIcon: Icons.description_outlined,
-                    hintText: 'Ringkasan fitur & teknologi yang digunakan',
-                    textCapitalization: TextCapitalization.sentences,
-                    minLines: 2,
-                    maxLines: 4,
-                    showCounter: true,
-                  ),
-                  const SizedBox(height: 15),
-                  AppTextField(
-                    controller: _urlCtrl,
-                    label: 'LINK PROYEK',
-                    prefixIcon: Icons.link_rounded,
-                    hintText: 'https://github.com/...',
-                    keyboardType: TextInputType.url,
-                    textInputAction: TextInputAction.done,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            BouncyTap(
-              onTap: () async {
-                try {
-                  final img = await ImagePicker().pickImage(source: ImageSource.gallery, imageQuality: 85);
-                  if (img == null) return;
-                  final bytes = await img.readAsBytes();
-                  if (mounted) {
-                    setState(() {
-                      _file = img;
-                      _fileBytes = bytes;
-                    });
-                  }
-                } catch (_) {
-                  if (context.mounted) {
-                    AppTopToast.error(context, 'Gagal memilih file.');
-                  }
-                }
-              },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        width: 42,
-                        height: 42,
-                        color: AppColors.surfaceSoft,
-                        child: _fileBytes != null
-                            ? Image.memory(_fileBytes!, fit: BoxFit.cover)
-                            : const Icon(Icons.upload_file_rounded, color: AppColors.primary, size: 20),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        _file == null ? 'Lampiran (Opsional)' : _file!.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                      ),
-                    ),
-                    if (_file != null)
-                      IconButton(
-                        icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
-                        onPressed: () => setState(() {
-                          _file = null;
-                          _fileBytes = null;
-                        }),
-                      )
-                    else
-                      const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            AppPrimaryPillButton(
-              label: _submitting ? 'Mengunggah...' : 'Kirim Proyek',
-              icon: Icons.send_rounded,
-              loading: _submitting,
-              onTap: _submit,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ============================================================================
 // 3. KEUANGAN & TAGIHAN (Kos/Boarding, Biaya Bulanan, Pending, Bayar Sekaligus)
 // ============================================================================
 class PaymentsScreen extends StatefulWidget {
@@ -1588,13 +1118,20 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                             Navigator.pop(ctx);
                             if (!mounted) return;
                             final msg = res['message']?.toString() ?? 'Bukti pembayaran terkirim!';
-                            AppTopToast.success(context, msg);
                             NotificationService.instance.showServerNotification(
                               id: 3003,
                               title: 'Bukti Pembayaran Terkirim ✓',
                               body: '$title · Menunggu verifikasi Admin Griyasoft.',
                             );
-                            _load(showFullLoader: false);
+                            await Future.wait([
+                              showActionSuccessDialog(
+                                context,
+                                badge: 'BUKTI PEMBAYARAN',
+                                title: 'Bukti pembayaran\nberhasil dikirim!',
+                                subtitle: msg,
+                              ),
+                              _load(showFullLoader: false),
+                            ]);
                           } catch (e) {
                             if (ctx.mounted) setSheetState(() => uploading = false);
                             if (mounted) {
@@ -1776,7 +1313,6 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(26),
-                            boxShadow: AppShadows.softCard,
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2007,13 +1543,13 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                               decoration: BoxDecoration(
                                                 color: isLunas
                                                     ? AppColors.emerald
-                                                    : (isWaiting ? AppColors.primary : AppColors.amberSoft),
+                                                    : (isWaiting ? AppColors.primary : AppColors.amber),
                                                 borderRadius: BorderRadius.circular(10),
                                               ),
                                               child: Icon(
                                                 isLunas ? Icons.verified_rounded : Icons.receipt_long_rounded,
                                                 size: 18,
-                                                color: isLunas || isWaiting ? Colors.white : AppColors.amber,
+                                                color: Colors.white,
                                               ),
                                             ),
                                             const SizedBox(width: 10),
@@ -2103,17 +1639,17 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
                                                     Container(
                                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                                       decoration: BoxDecoration(
-                                                        color: AppColors.emeraldSoft,
+                                                        color: AppColors.emerald,
                                                         borderRadius: BorderRadius.circular(6),
                                                       ),
                                                       child: const Row(
                                                         mainAxisSize: MainAxisSize.min,
                                                         children: [
-                                                          Icon(Icons.check_circle_rounded, size: 12, color: AppColors.emerald),
+                                                          Icon(Icons.check_circle_rounded, size: 12, color: Colors.white),
                                                           SizedBox(width: 4),
                                                           Text(
                                                             'TERVERIFIKASI ADMIN',
-                                                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: AppColors.emerald),
+                                                            style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Colors.white),
                                                           ),
                                                         ],
                                                       ),
@@ -2260,7 +1796,12 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
         _photo = null;
         _photoBytes = null;
       });
-      AppTopToast.success(context, res['message']?.toString() ?? 'Terkirim!');
+      await showActionSuccessDialog(
+        context,
+        badge: 'TESTIMONI PKL',
+        title: 'Terima kasih atas\ntestimoni kamu!',
+        subtitle: res['message']?.toString() ?? 'Kesan dan pengalaman PKL kamu sudah tersimpan.',
+      );
     } catch (e) {
       if (mounted) AppTopToast.error(context, e.toString());
     } finally {
@@ -2321,7 +1862,6 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(26),
-                      boxShadow: AppShadows.softCard,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2500,7 +2040,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic>? _fallbackProfile;
   int _attendedDays = 0;
   int _journalsCount = 0;
-  int _projectsCount = 0;
   String _appVersionLabel = '';
   bool _checkingUpdate = false;
   bool _loading = true;
@@ -2523,7 +2062,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ApiService.instance.me().catchError((_) => <String, dynamic>{}),
           ApiService.instance.getAttendanceHistory().catchError((_) => <String, dynamic>{}),
           ApiService.instance.getJournals().catchError((_) => <dynamic>[]),
-          ApiService.instance.getProjects().catchError((_) => <dynamic>[]),
         ]);
         if (mounted) {
           final meRes = ApiService.asMap(results[0]);
@@ -2532,12 +2070,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final hadir = ApiService.asInt(histSummary?['hadir']);
           final late = ApiService.asInt(histSummary?['terlambat']);
           final journals = ApiService.asList(results[2]);
-          final projects = ApiService.asList(results[3]);
           setState(() {
             _user = ApiService.asMap(meRes?['user']) ?? _user;
             _attendedDays = hadir + late;
             _journalsCount = journals.length;
-            _projectsCount = projects.length;
           });
         }
       } catch (_) {}
@@ -2821,14 +2357,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     const VerticalDivider(width: 1, thickness: 1, indent: 2, endIndent: 2, color: AppColors.hairline),
                                     Expanded(
                                       child: _SettingsStatItem(
-                                        value: '$_projectsCount',
-                                        label: 'Proyek',
-                                        onTap: () => widget.onSelectTab(2),
-                                      ),
-                                    ),
-                                    const VerticalDivider(width: 1, thickness: 1, indent: 2, endIndent: 2, color: AppColors.hairline),
-                                    Expanded(
-                                      child: _SettingsStatItem(
                                         value: '#$currentDay',
                                         label: '/$totalDays Hari',
                                       ),
@@ -2899,7 +2427,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             title: 'Panduan Aplikasi',
                             showChevron: true,
                             onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(builder: (_) => const OnboardingScreen(hasSession: true, isReplay: true)),
+                              MaterialPageRoute(builder: (_) => const AppGuideScreen()),
                             ),
                           ),
                         ],
@@ -2949,15 +2477,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                       IosInsetGroupedList(
                         children: [
-                          IosGroupedActionRow(
-                            leadingIcon: Icons.folder_open_rounded,
-                            title: 'Proyek PKL',
-                            trailingWidget: widget.isPending ? _lockedChip() : null,
-                            showChevron: !widget.isPending,
-                            onTap: widget.isPending
-                                ? () => _showPendingLockedToast('Proyek PKL')
-                                : () => widget.onSelectTab(2),
-                          ),
                           IosGroupedActionRow(
                             leadingIcon: Icons.payments_outlined,
                             title: 'Keuangan & Tagihan',
@@ -3220,15 +2739,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 trailingWidget: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: isApproved ? AppColors.emeraldSoft : AppColors.amberSoft,
+                                    color: isApproved ? AppColors.emerald : AppColors.amber,
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
                                     isApproved ? 'AKTIF' : 'PENDING',
-                                    style: TextStyle(
+                                    style: const TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w800,
-                                      color: isApproved ? AppColors.emerald : AppColors.amber,
+                                      color: Colors.white,
                                     ),
                                   ),
                                 ),

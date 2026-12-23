@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -18,7 +18,8 @@ import 'student_modules_screens.dart';
 /// Polished Sporty Editorial Blue + Acid-Lime + Jet-Black Mobile Dashboard.
 class DashboardScreen extends StatefulWidget {
   final void Function(int tabIndex) onSelectTab;
-  const DashboardScreen({super.key, required this.onSelectTab});
+  final bool isAlumni;
+  const DashboardScreen({super.key, required this.onSelectTab, this.isAlumni = false});
 
   @override
   State<DashboardScreen> createState() => DashboardScreenState();
@@ -286,6 +287,10 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> triggerCheckAction() async {
+    if (widget.isAlumni) {
+      AppTopToast.info(context, 'Kamu sudah berstatus Alumni. Fitur absen sudah ditutup.');
+      return;
+    }
     final hasIn = _todayData?['has_checked_in'] == true;
     final hasOut = _todayData?['has_checked_out'] == true;
     if (hasIn && hasOut) {
@@ -300,17 +305,22 @@ class DashboardScreenState extends State<DashboardScreen> {
       return;
     }
 
-    final livePos = await _fetchLocation(showErrors: true);
+    final gpsRequired = schedule?['gps_required'] != false;
+    final livePos = gpsRequired
+        ? await _fetchLocation(showErrors: true)
+        : await _fetchLocation(showErrors: false);
     if (!mounted) return;
-    if (livePos == null) return;
+    if (gpsRequired && livePos == null) return;
 
     final officeLat = ApiService.asDouble(schedule?['latitude']);
     final officeLng = ApiService.asDouble(schedule?['longitude']);
     final radiusMeters = ApiService.asDouble(schedule?['radius_meters']) ?? 100.0;
 
-    String statusLabel = 'GPS akurat (±${livePos.accuracy.round()} m)';
+    String statusLabel = gpsRequired
+        ? 'GPS akurat (±${(livePos?.accuracy ?? 0).round()} m)'
+        : 'Mode Shift / WFH (GPS tidak wajib)';
     var statusOk = true;
-    if (officeLat != null && officeLng != null) {
+    if (gpsRequired && livePos != null && officeLat != null && officeLng != null) {
       final dist = Geolocator.distanceBetween(livePos.latitude, livePos.longitude, officeLat, officeLng);
       statusOk = dist <= radiusMeters;
       if (!statusOk) {
@@ -339,11 +349,11 @@ class DashboardScreenState extends State<DashboardScreen> {
     try {
       final res = await ApiService.instance.submitAttendance(
         isCheckOut: hasIn,
-        latitude: livePos.latitude,
-        longitude: livePos.longitude,
+        latitude: livePos?.latitude ?? 0.0,
+        longitude: livePos?.longitude ?? 0.0,
         photo: photo,
-        gpsAccuracy: livePos.accuracy,
-        isMocked: livePos.isMocked,
+        gpsAccuracy: livePos?.accuracy ?? 0.0,
+        isMocked: gpsRequired ? (livePos?.isMocked ?? false) : false,
       );
       if (!mounted) return;
       final att = ApiService.asMap(res['attendance']) ?? ApiService.asMap(res['data']);
@@ -858,7 +868,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                       decoration: const BoxDecoration(
                         color: AppColors.lime,
                         shape: BoxShape.circle,
-                        boxShadow: AppShadows.subtlePill,
                       ),
                       child: const Icon(Icons.my_location_rounded, color: AppColors.charcoal, size: 19),
                     ),
@@ -869,8 +878,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                   _QuickPill(label: 'Jurnal', icon: Icons.menu_book_rounded, onTap: () => widget.onSelectTab(1)),
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Izin', icon: Icons.event_note_rounded, onTap: () => _pushScreen(const LeaveScreen())),
-                  const SizedBox(width: 8),
-                  _QuickPill(label: 'Proyek', icon: Icons.folder_open_rounded, onTap: () => widget.onSelectTab(2)),
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Tagihan', icon: Icons.payments_outlined, onTap: () => _pushScreen(const PaymentsScreen())),
                   const SizedBox(width: 8),
@@ -895,7 +902,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                   decoration: BoxDecoration(
                     color: AppColors.lime,
                     borderRadius: BorderRadius.circular(28),
-                    boxShadow: AppShadows.softCard,
                   ),
                   child: Column(
                     children: [
@@ -1059,24 +1065,52 @@ class DashboardScreenState extends State<DashboardScreen> {
 
                       const SizedBox(height: 12),
 
+                      if (widget.isAlumni) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceSoft,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(Icons.school_rounded, color: AppColors.primary, size: 20),
+                              SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Kamu sudah berstatus Alumni PKL. Akses absen ditutup, namun Riwayat, Jurnal, Tagihan & Testimoni tetap bisa dibuka.',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.charcoal, height: 1.35),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+
                       AppPrimaryPillButton(
                         height: 52,
-                        label: _submitting
-                            ? 'Mengirim presensi...'
+                        label: widget.isAlumni
+                            ? 'Status Alumni · Absen Ditutup'
+                            : (_submitting
+                                ? 'Mengirim presensi...'
+                                : (isDone
+                                    ? 'Presensi Hari Ini Selesai'
+                                    : (windowErr != null
+                                        ? (hasIn
+                                            ? 'Pulang Dibuka $checkOutTimeLabel WIB'
+                                            : (windowErr.contains('berakhir')
+                                                ? 'Absen Masuk Ditutup'
+                                                : 'Masuk Dibuka $checkInTimeLabel WIB'))
+                                        : (hasIn ? 'Absen Pulang Sekarang' : 'Absen Masuk Sekarang')))),
+                        icon: widget.isAlumni
+                            ? Icons.school_rounded
                             : (isDone
-                                ? 'Presensi Hari Ini Selesai'
-                                : (windowErr != null
-                                    ? (hasIn
-                                        ? 'Pulang Dibuka $checkOutTimeLabel WIB'
-                                        : (windowErr.contains('berakhir')
-                                            ? 'Absen Masuk Ditutup'
-                                            : 'Masuk Dibuka $checkInTimeLabel WIB'))
-                                    : (hasIn ? 'Absen Pulang Sekarang' : 'Absen Masuk Sekarang'))),
-                        icon: isDone
-                            ? Icons.check_rounded
-                            : (windowErr != null ? Icons.schedule_rounded : Icons.camera_alt_rounded),
+                                ? Icons.check_rounded
+                                : (windowErr != null ? Icons.schedule_rounded : Icons.camera_alt_rounded)),
                         loading: _submitting,
-                        disabled: isDone,
+                        disabled: widget.isAlumni || isDone,
                         onTap: triggerCheckAction,
                       ),
                     ],
@@ -1160,7 +1194,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(24),
-                          boxShadow: AppShadows.softCard,
                         ),
                         child: Row(
                           children: [
@@ -1224,7 +1257,6 @@ class DashboardScreenState extends State<DashboardScreen> {
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(24),
-                          boxShadow: AppShadows.softCard,
                         ),
                         child: Row(
                           children: [
@@ -1316,7 +1348,6 @@ class _QuickPill extends StatelessWidget {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(999),
-          boxShadow: AppShadows.subtlePill,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,

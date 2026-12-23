@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+﻿import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -92,7 +92,6 @@ class _JournalScreenState extends State<JournalScreen> {
             color: AppColors.lime,
             shape: BoxShape.circle,
             border: Border.all(color: AppColors.charcoal, width: 2.2),
-            boxShadow: AppShadows.floatingDock,
           ),
           child: const Icon(Icons.add_rounded, color: AppColors.charcoal, size: 28),
         ),
@@ -240,7 +239,6 @@ class _JournalCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        boxShadow: AppShadows.softCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -266,19 +264,19 @@ class _JournalCard extends StatelessWidget {
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: approved ? AppColors.emeraldSoft : AppColors.amberSoft, borderRadius: BorderRadius.circular(999)),
+                decoration: BoxDecoration(color: approved ? AppColors.emerald : AppColors.amber, borderRadius: BorderRadius.circular(999)),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
                       approved ? Icons.verified_rounded : Icons.schedule_rounded,
                       size: 13,
-                      color: approved ? AppColors.emerald : const Color(0xFFB45309),
+                      color: Colors.white,
                     ),
                     const SizedBox(width: 4),
                     Text(
                       approved ? 'VERIFIED' : 'Review',
-                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: approved ? AppColors.emerald : const Color(0xFFB45309)),
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Colors.white),
                     ),
                   ],
                 ),
@@ -454,7 +452,13 @@ class _JournalFormPageState extends State<_JournalFormPage> {
               photo: _photo,
             );
       if (!mounted) return;
-      AppTopToast.success(context, res['message']?.toString() ?? 'Jurnal tersimpan & terkirim!');
+      await showActionSuccessDialog(
+        context,
+        badge: 'JURNAL HARIAN',
+        title: 'Jurnal kegiatan\nberhasil disimpan!',
+        subtitle: res['message']?.toString() ?? 'Laporan aktivitas PKL hari ini telah tercatat.',
+      );
+      if (!mounted) return;
       Navigator.pop(context, true);
     } catch (e) {
       if (mounted) AppTopToast.error(context, e.toString());
@@ -475,7 +479,6 @@ class _JournalFormPageState extends State<_JournalFormPage> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(26),
-                boxShadow: AppShadows.softCard,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -595,7 +598,6 @@ class _JournalFormPageState extends State<_JournalFormPage> {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(22),
-                  boxShadow: AppShadows.softCard,
                 ),
                 child: Row(
                   children: [

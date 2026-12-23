@@ -232,7 +232,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               ),
                               SizedBox(height: 4),
                               Text(
-                                'Presensi GPS, Jurnal Harian, Proyek & Tagihan',
+                                'Presensi GPS, Jurnal Harian & Tagihan',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 12.5,

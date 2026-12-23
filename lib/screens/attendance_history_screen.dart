@@ -53,12 +53,12 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
       case 'HADIR':
         return (Icons.check_circle_rounded, AppColors.charcoal, AppColors.lime);
       case 'TERLAMBAT':
-        return (Icons.schedule_rounded, const Color(0xFFB45309), AppColors.amberSoft);
+        return (Icons.schedule_rounded, Colors.white, AppColors.amber);
       case 'IZIN':
       case 'SAKIT':
-        return (Icons.event_available_rounded, AppColors.primary, AppColors.surfaceSoft);
+        return (Icons.event_available_rounded, Colors.white, AppColors.primary);
       default:
-        return (Icons.cancel_rounded, AppColors.rose, AppColors.roseSoft);
+        return (Icons.cancel_rounded, Colors.white, AppColors.rose);
     }
   }
 
