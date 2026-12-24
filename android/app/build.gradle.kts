@@ -1,4 +1,3 @@
-import java.io.FileInputStream
 import java.util.Properties
 
 plugins {
@@ -9,10 +8,13 @@ plugins {
 
 val keystoreProperties = Properties()
 val keystorePropertiesFile = rootProject.file("key.properties")
-val hasReleaseKeystore = keystorePropertiesFile.exists()
-if (hasReleaseKeystore) {
-    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }
+if (keystorePropertiesFile.isFile) {
+    keystoreProperties.load(
+        keystorePropertiesFile.readText(Charsets.UTF_8).removePrefix("\uFEFF").reader(),
+    )
 }
+val configuredStoreFile = keystoreProperties.getProperty("storeFile")?.trim()
+val hasReleaseKeystore = !configuredStoreFile.isNullOrEmpty() && file(configuredStoreFile).isFile
 
 android {
     namespace = "id.griyasoft.griyasoft_absensi"

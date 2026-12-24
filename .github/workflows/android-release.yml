@@ -276,7 +276,11 @@ jobs:
           source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
 
           EFFECTIVE_API_URL="${INPUT_API_URL:-$VAR_API_URL}"
-          VERSION_JSON_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json"
+          API_ORIGIN="${EFFECTIVE_API_URL%/}"
+          API_ORIGIN="${API_ORIGIN%/api/v1}"
+          API_ORIGIN="${API_ORIGIN%/}"
+          if [[ -z "$API_ORIGIN" ]]; then API_ORIGIN="https://absensi.allfanajalh.web.id"; fi
+          VERSION_JSON_URL="${API_ORIGIN}/download/apk/version.json"
 
           DART_DEFINES=(
             "--dart-define=UPDATE_VERSION_URL=${VERSION_JSON_URL}"
@@ -375,6 +379,8 @@ jobs:
           SIGNED_MODE: ${{ steps.signing.outputs.signed_mode }}
           USE_SHOREBIRD: ${{ steps.meta.outputs.use_shorebird }}
           INPUT_NOTES: ${{ github.event.inputs.release_notes || '' }}
+          VAR_API_URL: ${{ vars.API_BASE_URL || '' }}
+          INPUT_API_URL: ${{ github.event.inputs.api_base_url || '' }}
         run: |
           set -euo pipefail
           source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
@@ -397,12 +403,17 @@ jobs:
 
           COMMIT_MSG="$(git log -1 --pretty=%s 2>/dev/null || echo 'Update Griyasoft PKL')"
           NOTES="${INPUT_NOTES:-$COMMIT_MSG}"
+          EFFECTIVE_API_URL="${INPUT_API_URL:-$VAR_API_URL}"
+          API_ORIGIN="${EFFECTIVE_API_URL%/}"
+          API_ORIGIN="${API_ORIGIN%/api/v1}"
+          API_ORIGIN="${API_ORIGIN%/}"
+          if [[ -z "$API_ORIGIN" ]]; then API_ORIGIN="https://absensi.allfanajalh.web.id"; fi
+          PUBLIC_APK_URL="${API_ORIGIN}/download/apk"
 
-          export APK_BYTES APK_SHA256 APK_SIZE_MB NOTES
+          export APK_BYTES APK_SHA256 APK_SIZE_MB NOTES PUBLIC_APK_URL
           python3 - <<'PY'
           import datetime, json, os
 
-          repo = os.environ["GITHUB_REPOSITORY"]
           payload = {
               "app_name": "Griyasoft PKL",
               "application_id": "id.griyasoft.griyasoft_absensi",
@@ -411,7 +422,7 @@ jobs:
               "tag": os.environ["RELEASE_TAG"],
               "signing": os.environ["SIGNED_MODE"],
               "shorebird_enabled": os.environ["USE_SHOREBIRD"] == "true",
-              "download_url": f"https://github.com/{repo}/releases/latest/download/griyasoft-pkl.apk",
+              "download_url": os.environ["PUBLIC_APK_URL"],
               "apk_filename": "griyasoft-pkl.apk",
               "apk_size_bytes": int(os.environ["APK_BYTES"]),
               "apk_size_mb": os.environ["APK_SIZE_MB"],

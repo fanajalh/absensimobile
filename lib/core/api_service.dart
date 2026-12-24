@@ -41,9 +41,9 @@ class ApiService {
               host.startsWith('192.168.') ||
               host.startsWith('10.') ||
               RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(host))) {
-        return 'http://$host:8000/api/v1';
+        return '${Uri.base.replace(port: 8000).origin}/api/v1';
       }
-      return 'http://127.0.0.1:8000/api/v1';
+      return Uri.base.resolve('/api/v1').toString();
     }
     // Production API fallback (override locally via --dart-define=API_BASE_URL=...).
     return 'https://absensi.allfanajalh.web.id/api/v1';
@@ -147,30 +147,15 @@ class ApiService {
   Future<String> getBaseUrl() async {
     if (_cachedBaseUrl != null) return _cachedBaseUrl!;
     final configured = _envBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    if (configured.isNotEmpty && !kDebugMode) {
+    if (configured.isNotEmpty) {
       _cachedBaseUrl = configured;
       return _cachedBaseUrl!;
     }
     final saved = await _safeRead(_baseUrlKey);
-    if (configured.isNotEmpty && saved != null) {
-      final isSavedLocal = saved.contains('127.0.0.1') ||
-          saved.contains('localhost') ||
-          saved.contains('10.0.2.2');
-      if (isSavedLocal) {
-        _cachedBaseUrl = configured;
-        return _cachedBaseUrl!;
-      }
-    }
     if (kIsWeb && saved != null) {
       final currentHost = Uri.base.host;
-      final isLanHost = currentHost.isNotEmpty &&
-          currentHost != 'localhost' &&
-          currentHost != '127.0.0.1' &&
-          (currentHost.startsWith('192.168.') ||
-              currentHost.startsWith('10.') ||
-              RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(currentHost));
-      final isSavedLocalhost = saved.contains('127.0.0.1') || saved.contains('localhost');
-      if (isLanHost && isSavedLocalhost) {
+      const loopback = {'127.0.0.1', 'localhost', '::1'};
+      if (!loopback.contains(currentHost) && loopback.contains(Uri.tryParse(saved)?.host)) {
         _cachedBaseUrl = defaultBaseUrl;
         return _cachedBaseUrl!;
       }
@@ -654,9 +639,23 @@ class ApiService {
     return _parseResponse(res);
   }
 
+  Future<List<dynamic>> getProjects() async {
+    final base = await getBaseUrl();
+    final response = await _get(Uri.parse('$base/student/projects'), headers: await _headers());
+    return asList(_parseResponse(response)['data']);
+  }
+
+  Future<void> createProject(String name, String description) async {
+    final base = await getBaseUrl();
+    final response = await _post(Uri.parse('$base/student/projects'), headers: await _headers(),
+        body: {'name': name, 'description': description});
+    _parseResponse(response);
+  }
+
   Future<void> markNotificationsRead() async {
     final base = await getBaseUrl();
-    await _post(Uri.parse('$base/student/notifications/read-all'), headers: await _headers());
+    final response = await _post(Uri.parse('$base/student/notifications/read-all'), headers: await _headers());
+    _parseResponse(response);
   }
 
   Future<Map<String, dynamic>> getPayments() async {
@@ -696,6 +695,12 @@ class ApiService {
     return _parseResponse(res);
   }
 
+  Future<Map<String, dynamic>> getTestimonials() async {
+    final base = await getBaseUrl();
+    final res = await _get(Uri.parse('$base/student/testimonials'), headers: await _headers());
+    return _parseResponse(res);
+  }
+
   Future<Map<String, dynamic>> submitTestimonial({
     required String quote,
     required int rating,
@@ -703,6 +708,28 @@ class ApiService {
   }) async {
     final base = await getBaseUrl();
     final req = http.MultipartRequest('POST', Uri.parse('$base/student/testimonials'));
+    req.headers.addAll(await _headers());
+    req.fields['quote'] = quote;
+    req.fields['rating'] = rating.toString();
+    if (photo != null) {
+      final bytes = await photo.readAsBytes();
+      final lower = photo.name.toLowerCase();
+      final hasExt = lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.webp');
+      final safeName = hasExt ? photo.name : 'foto.jpg';
+      req.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: safeName));
+    }
+    final res = await _sendMultipart(req);
+    return _parseResponse(res);
+  }
+
+  Future<Map<String, dynamic>> updateTestimonial({
+    required int id,
+    required String quote,
+    required int rating,
+    XFile? photo,
+  }) async {
+    final base = await getBaseUrl();
+    final req = http.MultipartRequest('POST', Uri.parse('$base/student/testimonials/$id'));
     req.headers.addAll(await _headers());
     req.fields['quote'] = quote;
     req.fields['rating'] = rating.toString();

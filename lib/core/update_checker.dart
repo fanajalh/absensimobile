@@ -18,7 +18,7 @@ class AppVersionInfo {
   String get displayLabel => 'v$versionName (Build $buildNumber)';
 }
 
-/// Checks GitHub Releases `version.json` for newer Android APKs and opens the
+/// Checks the website's release metadata for newer Android APKs and opens the
 /// direct `.apk` download URL in the external browser (Chrome) so installation
 /// never gets stuck inside in-app permission/loading flows.
 class UpdateChecker {
@@ -28,7 +28,7 @@ class UpdateChecker {
   static const MethodChannel _channel = MethodChannel('id.griyasoft.griyasoft_absensi/updater');
   static const String _envVersionUrl = String.fromEnvironment(
     'UPDATE_VERSION_URL',
-    defaultValue: 'https://github.com/fanajalh/absensimobile/releases/latest/download/version.json',
+    defaultValue: 'https://absensi.allfanajalh.web.id/download/apk/version.json',
   );
   static const String _envAppVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
   static const int _envAppBuild = int.fromEnvironment('APP_BUILD', defaultValue: 1);
@@ -109,7 +109,7 @@ class UpdateChecker {
     final versionUrl = _envVersionUrl.trim();
     if (versionUrl.isEmpty) {
       if (!silent && context.mounted) {
-        AppTopToast.info(context, 'URL update belum diatur. Gunakan APK hasil build GitHub Actions.');
+        AppTopToast.info(context, 'URL update belum diatur. Gunakan APK yang diterbitkan admin di website.');
       }
       return;
     }

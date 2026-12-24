@@ -139,7 +139,11 @@ jobs:
           set -euo pipefail
           source <(tr -d '\r' < .github/scripts/ci_helpers.sh)
 
-          VERSION_JSON_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/version.json"
+          API_ORIGIN="${VAR_API_URL%/}"
+          API_ORIGIN="${API_ORIGIN%/api/v1}"
+          API_ORIGIN="${API_ORIGIN%/}"
+          if [[ -z "$API_ORIGIN" ]]; then API_ORIGIN="https://absensi.allfanajalh.web.id"; fi
+          VERSION_JSON_URL="${API_ORIGIN}/download/apk/version.json"
           ARGS=(
             "patch"
             "android"

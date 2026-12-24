@@ -2915,3 +2915,190 @@ class _AnimatedCheckPainter extends CustomPainter {
   bool shouldRepaint(covariant _AnimatedCheckPainter oldDelegate) =>
       oldDelegate.progress != progress;
 }
+
+/// Reusable notched-label divided auth input (idle soft slate -> focused Electric Blue).
+class AppAuthInputField extends StatefulWidget {
+  const AppAuthInputField({
+    super.key,
+    required this.controller,
+    required this.label,
+    required this.prefixIcon,
+    this.focusNode,
+    this.hintText,
+    this.errorText,
+    this.keyboardType,
+    this.textInputAction,
+    this.textCapitalization = TextCapitalization.none,
+    this.autofillHints,
+    this.isPassword = false,
+    this.isValid = false,
+    this.minLines = 1,
+    this.maxLines = 1,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final IconData prefixIcon;
+  final FocusNode? focusNode;
+  final String? hintText;
+  final String? errorText;
+  final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final TextCapitalization textCapitalization;
+  final Iterable<String>? autofillHints;
+  final bool isPassword;
+  final bool isValid;
+  final int minLines;
+  final int maxLines;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  State<AppAuthInputField> createState() => _AppAuthInputFieldState();
+}
+
+class _AppAuthInputFieldState extends State<AppAuthInputField> {
+  FocusNode? _internalFocus;
+  late bool _obscure;
+  bool _focused = false;
+
+  FocusNode get _focusNode => widget.focusNode ?? (_internalFocus ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _obscure = widget.isPassword;
+    _focused = _focusNode.hasFocus;
+    _focusNode.addListener(_onFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant AppAuthInputField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _internalFocus)?.removeListener(_onFocusChange);
+      if (widget.focusNode != null) {
+        _internalFocus?.dispose();
+        _internalFocus = null;
+      }
+      _focused = _focusNode.hasFocus;
+      _focusNode.addListener(_onFocusChange);
+    }
+  }
+
+  void _onFocusChange() {
+    if (mounted) setState(() => _focused = _focusNode.hasFocus);
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_onFocusChange);
+    _internalFocus?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const idleInk = Color(0xFF475569);
+    const idleBorder = Color(0xFF94A3B8);
+    final activeColor = widget.errorText != null
+        ? AppColors.rose
+        : (_focused ? AppColors.primary : idleInk);
+
+    return TextField(
+      controller: widget.controller,
+      focusNode: _focusNode,
+      keyboardType: widget.keyboardType,
+      textInputAction: widget.textInputAction,
+      textCapitalization: widget.textCapitalization,
+      autofillHints: widget.autofillHints,
+      obscureText: widget.isPassword ? _obscure : false,
+      minLines: widget.minLines,
+      maxLines: widget.isPassword ? 1 : widget.maxLines,
+      scrollPadding: const EdgeInsets.only(bottom: 110),
+      onChanged: widget.onChanged,
+      onSubmitted: widget.onSubmitted,
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+        color: AppColors.charcoal,
+      ),
+      decoration: InputDecoration(
+        labelText: widget.label,
+        floatingLabelBehavior: FloatingLabelBehavior.always,
+        hintText: widget.hintText,
+        errorText: widget.errorText,
+        filled: true,
+        fillColor: Colors.white,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+        labelStyle: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: activeColor,
+        ),
+        floatingLabelStyle: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w800,
+          color: activeColor,
+        ),
+        hintStyle: const TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w500,
+          color: Color(0xFF94A3B8),
+        ),
+        prefixIcon: Padding(
+          padding: const EdgeInsets.only(left: 14, right: 12),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                widget.prefixIcon,
+                size: 19,
+                color: activeColor,
+              ),
+              const SizedBox(width: 12),
+              Container(width: 1.2, height: 22, color: _focused ? AppColors.primary : const Color(0xFFCBD5E1)),
+            ],
+          ),
+        ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+        suffixIcon: widget.isPassword
+            ? IconButton(
+                onPressed: () => setState(() => _obscure = !_obscure),
+                icon: Icon(
+                  _obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  size: 19,
+                  color: activeColor,
+                ),
+              )
+            : (widget.isValid
+                ? Icon(Icons.check_circle_rounded, size: 19, color: _focused ? AppColors.primary : idleInk)
+                : null),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(
+            color: widget.errorText != null ? AppColors.rose : idleBorder,
+            width: 1.25,
+          ),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(
+            color: widget.errorText != null ? AppColors.rose : AppColors.primary,
+            width: 1.9,
+          ),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: AppColors.rose, width: 1.5),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: const BorderSide(color: AppColors.rose, width: 1.9),
+        ),
+      ),
+    );
+  }
+}

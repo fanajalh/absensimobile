@@ -66,32 +66,11 @@ Tambahkan 4 secret di GitHub **Settings → Secrets and variables → Actions �
 
 ---
 
-## 4. Tombol Download APK di Website Laravel (Blade)
+## 4. Menerbitkan APK di Website Laravel
 
-Link download tetap (selalu mengarah ke versi terbaru otomatis):
-- **APK:** `https://github.com/fanajalh/absensimobile/releases/latest/download/griyasoft-pkl.apk`
-- **Info Versi JSON:** `https://github.com/fanajalh/absensimobile/releases/latest/download/version.json`
+Workflow tetap membangun APK dan menyimpan hasilnya sebagai artefak GitHub Actions. Admin lalu mengunggah APK, versi, nomor build, dan catatan rilis melalui menu **Admin → Konten Website → Download APK**.
 
-Contoh Blade Laravel (`https://github.com/fanajalh/absensiBE`):
-
-```blade
-@php
-  $repo = 'fanajalh/absensimobile';
-  $apkUrl = "https://github.com/{$repo}/releases/latest/download/griyasoft-pkl.apk";
-  $appMeta = cache()->remember('griyasoft_apk_meta', now()->addMinutes(10), function () use ($repo) {
-      $res = \Illuminate\Support\Facades\Http::timeout(5)
-          ->get("https://github.com/{$repo}/releases/latest/download/version.json");
-      return $res->successful() ? $res->json() : null;
-  });
-@endphp
-
-<a href="{{ $apkUrl }}" class="btn btn-primary" download>
-  Download APK Android
-  @if($appMeta)
-    (v{{ $appMeta['version'] }} · {{ $appMeta['apk_size_mb'] }} MB)
-  @endif
-</a>
-```
+Website menyediakan unduhan dari `https://absensi.allfanajalh.web.id/download/apk`; info versi aplikasi tersedia di `https://absensi.allfanajalh.web.id/download/apk/version.json`. File disimpan pada storage privat dan dikirim melalui endpoint website.
 
 ---
 

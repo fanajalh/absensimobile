@@ -510,7 +510,8 @@ class _LeaveScreenState extends State<LeaveScreen> {
                                 Builder(builder: (_) {
                                   final item = ApiService.asMap(_leaves[i]) ?? const <String, dynamic>{};
                                   final isSick = item['status'] == 'SAKIT';
-                                  final attUrl = item['attachment_url']?.toString().trim() ?? '';
+                                  final rawAttUrl = item['attachment_url']?.toString().trim() ?? '';
+                                  final attUrl = rawAttUrl.isNotEmpty ? ApiService.instance.resolveMediaUrl(rawAttUrl) : '';
                                   return Container(
                                     padding: const EdgeInsets.all(16),
                                     decoration: BoxDecoration(
@@ -525,15 +526,15 @@ class _LeaveScreenState extends State<LeaveScreen> {
                                             Container(
                                               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                               decoration: BoxDecoration(
-                                                color: isSick ? AppColors.roseSoft : AppColors.surfaceSoft,
+                                                color: isSick ? AppColors.rose : AppColors.primary,
                                                 borderRadius: BorderRadius.circular(999),
                                               ),
                                               child: Text(
                                                 item['status']?.toString() ?? 'IZIN',
-                                                style: TextStyle(
+                                                style: const TextStyle(
                                                   fontSize: 10.5,
                                                   fontWeight: FontWeight.w800,
-                                                  color: isSick ? AppColors.rose : AppColors.primary,
+                                                  color: Colors.white,
                                                 ),
                                               ),
                                             ),
@@ -1767,6 +1768,9 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
   XFile? _photo;
   Uint8List? _photoBytes;
   bool _submitting = false;
+  bool _loadingHistory = true;
+  List<dynamic> _history = [];
+  int? _editingId;
 
   static const _labels = ['', 'Kurang', 'Cukup', 'Baik', 'Sangat Baik', 'Luar Biasa!'];
 
@@ -1774,6 +1778,42 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
   void initState() {
     super.initState();
     CharacterIllustration.precache(const ['assets/characters/testimonial.svg']);
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final res = await ApiService.instance.getTestimonials();
+      if (!mounted) return;
+      setState(() {
+        _history = ApiService.asList(res['data']);
+        _loadingHistory = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingHistory = false);
+    }
+  }
+
+  void _startEdit(Map<String, dynamic> item) {
+    final id = int.tryParse(item['id']?.toString() ?? '');
+    if (id == null) return;
+    setState(() {
+      _editingId = id;
+      _quoteCtrl.text = item['quote']?.toString() ?? '';
+      _rating = (int.tryParse(item['rating']?.toString() ?? '5') ?? 5).clamp(1, 5);
+      _photo = null;
+      _photoBytes = null;
+    });
+  }
+
+  void _cancelEdit() {
+    setState(() {
+      _editingId = null;
+      _quoteCtrl.clear();
+      _rating = 5;
+      _photo = null;
+      _photoBytes = null;
+    });
   }
 
   @override
@@ -1789,19 +1829,36 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
     }
     setState(() => _submitting = true);
     try {
-      final res = await ApiService.instance.submitTestimonial(quote: _quoteCtrl.text.trim(), rating: _rating, photo: _photo);
+      final isEdit = _editingId != null;
+      final res = isEdit
+          ? await ApiService.instance.updateTestimonial(
+              id: _editingId!,
+              quote: _quoteCtrl.text.trim(),
+              rating: _rating,
+              photo: _photo,
+            )
+          : await ApiService.instance.submitTestimonial(
+              quote: _quoteCtrl.text.trim(),
+              rating: _rating,
+              photo: _photo,
+            );
       if (!mounted) return;
       _quoteCtrl.clear();
       setState(() {
+        _editingId = null;
+        _rating = 5;
         _photo = null;
         _photoBytes = null;
       });
-      await showActionSuccessDialog(
-        context,
-        badge: 'TESTIMONI PKL',
-        title: 'Terima kasih atas\ntestimoni kamu!',
-        subtitle: res['message']?.toString() ?? 'Kesan dan pengalaman PKL kamu sudah tersimpan.',
-      );
+      await Future.wait([
+        showActionSuccessDialog(
+          context,
+          badge: 'TESTIMONI PKL',
+          title: isEdit ? 'Testimoni kamu\nberhasil diperbarui!' : 'Terima kasih atas\ntestimoni kamu!',
+          subtitle: res['message']?.toString() ?? 'Kesan dan pengalaman PKL kamu sudah tersimpan.',
+        ),
+        _loadHistory(),
+      ]);
     } catch (e) {
       if (mounted) AppTopToast.error(context, e.toString());
     } finally {
@@ -1996,12 +2053,138 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
+                  if (_editingId != null) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.edit_rounded, size: 16, color: AppColors.lime),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Sedang mengedit testimoni',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: _cancelEdit,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(color: AppColors.lime, borderRadius: BorderRadius.circular(999)),
+                              child: const Text('Batal', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900, color: AppColors.charcoal)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   AppPrimaryPillButton(
-                    label: _submitting ? 'Mengirim...' : 'Kirim Testimoni Sekarang',
-                    icon: Icons.send_rounded,
+                    label: _submitting
+                        ? 'Menyimpan...'
+                        : (_editingId != null ? 'Simpan Perubahan Testimoni' : 'Kirim Testimoni Sekarang'),
+                    icon: _editingId != null ? Icons.check_rounded : Icons.send_rounded,
                     loading: _submitting,
                     onTap: _submit,
                   ),
+                  const SizedBox(height: 24),
+                  const Text(
+                    'RIWAYAT TESTIMONI KAMU',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 0.4, color: AppColors.textMuted),
+                  ),
+                  const SizedBox(height: 10),
+                  if (_loadingHistory)
+                    const Center(child: Padding(padding: EdgeInsets.all(16), child: AppLoadingIndicator()))
+                  else if (_history.isEmpty)
+                    Container(
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20)),
+                      child: const Text(
+                        'Belum ada testimoni yang dikirim.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+                      ),
+                    )
+                  else
+                    ..._history.map((raw) {
+                      final item = ApiService.asMap(raw) ?? const <String, dynamic>{};
+                      final ratingVal = (int.tryParse(item['rating']?.toString() ?? '5') ?? 5).clamp(1, 5);
+                      final rawUrl = item['photo_url']?.toString().trim() ?? '';
+                      final photoUrl = rawUrl.isNotEmpty ? ApiService.instance.resolveMediaUrl(rawUrl) : '';
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(22)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: List.generate(
+                                    5,
+                                    (idx) => Icon(
+                                      idx < ratingVal ? Icons.star_rounded : Icons.star_border_rounded,
+                                      size: 16,
+                                      color: AppColors.amber,
+                                    ),
+                                  ),
+                                ),
+                                const Spacer(),
+                                BouncyTap(
+                                  onTap: () => _startEdit(item),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.charcoal,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.edit_rounded, size: 13, color: AppColors.lime),
+                                        SizedBox(width: 4),
+                                        Text('Edit', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.lime)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              item['quote']?.toString() ?? '-',
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.charcoal, height: 1.45),
+                            ),
+                            if (photoUrl.isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              GestureDetector(
+                                onTap: () => showFullScreenImageViewer(
+                                  context,
+                                  imageUrl: photoUrl,
+                                  title: 'Foto Testimoni',
+                                ),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: Image.network(
+                                    photoUrl,
+                                    height: 120,
+                                    width: double.infinity,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    }),
                 ],
               ),
             ),

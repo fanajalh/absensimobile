@@ -12,6 +12,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'attendance_history_screen.dart';
 import 'journal_screen.dart';
+import 'projects_screen.dart';
 import 'selfie_camera_screen.dart';
 import 'student_modules_screens.dart';
 
@@ -882,6 +883,8 @@ class DashboardScreenState extends State<DashboardScreen> {
                   _QuickPill(label: 'Tagihan', icon: Icons.payments_outlined, onTap: () => _pushScreen(const PaymentsScreen())),
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Testimoni', icon: Icons.star_outline_rounded, onTap: () => _pushScreen(const TestimonialScreen())),
+                  const SizedBox(width: 8),
+                  _QuickPill(label: 'Proyek', icon: Icons.folder_outlined, onTap: () => _pushScreen(ProjectsScreen(readOnly: widget.isAlumni))),
                   const SizedBox(width: 8),
                   _QuickPill(label: 'Profil', icon: Icons.person_outline_rounded, onTap: () => _pushScreen(const ProfileScreen())),
                 ],

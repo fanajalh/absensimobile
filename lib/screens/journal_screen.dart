@@ -76,7 +76,10 @@ class _JournalScreenState extends State<JournalScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final approvedCount = _journals.where((j) => ApiService.asMap(j)?['status'] == 'APPROVED').length;
+    final approvedCount = _journals.where((j) {
+      final st = (ApiService.asMap(j)?['status']?.toString() ?? '').toUpperCase();
+      return st == 'APPROVED' || st == 'REVIEWED';
+    }).length;
     final pendingCount = _journals.length - approvedCount;
 
     return Scaffold(
@@ -227,12 +230,26 @@ class _JournalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final approved = entry['status'] == 'APPROVED';
+    final statusUpper = (entry['status']?.toString() ?? 'SUBMITTED').toUpperCase();
+    final approved = statusUpper == 'APPROVED' || statusUpper == 'REVIEWED';
+    final isRevision = statusUpper == 'REVISION';
+    final badgeColor = approved
+        ? AppColors.emerald
+        : (isRevision ? AppColors.rose : AppColors.primary);
+    final badgeIcon = approved
+        ? Icons.verified_rounded
+        : (isRevision ? Icons.edit_note_rounded : Icons.schedule_rounded);
+    final badgeLabel = approved
+        ? 'DISETUJUI'
+        : (isRevision ? 'REVISI' : 'MENUNGGU');
     final obstacles = entry['obstacles']?.toString().trim() ?? '';
     final progress = entry['progress']?.toString().trim() ?? '';
-    final photoUrl = entry['photo_url']?.toString().trim() ?? '';
+    final mentorNote = entry['mentor_note']?.toString().trim() ?? '';
+    final rawPhotoUrl = entry['photo_url']?.toString().trim() ?? '';
+    final photoUrl = rawPhotoUrl.isNotEmpty ? ApiService.instance.resolveMediaUrl(rawPhotoUrl) : '';
     final hasObstacles = obstacles.isNotEmpty && obstacles != '-';
     final hasProgress = progress.isNotEmpty && progress != '-';
+    final hasMentorNote = mentorNote.isNotEmpty && mentorNote != '-';
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -264,18 +281,18 @@ class _JournalCard extends StatelessWidget {
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(color: approved ? AppColors.emerald : AppColors.amber, borderRadius: BorderRadius.circular(999)),
+                decoration: BoxDecoration(color: badgeColor, borderRadius: BorderRadius.circular(999)),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      approved ? Icons.verified_rounded : Icons.schedule_rounded,
+                      badgeIcon,
                       size: 13,
                       color: Colors.white,
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      approved ? 'VERIFIED' : 'Review',
+                      badgeLabel,
                       style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: Colors.white),
                     ),
                   ],
@@ -365,6 +382,34 @@ class _JournalCard extends StatelessWidget {
                         Expanded(child: Text(obstacles, style: const TextStyle(fontSize: 11.5, color: AppColors.charcoal))),
                       ],
                     ),
+                ],
+              ),
+            ),
+          ],
+          if (hasMentorNote) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: isRevision ? AppColors.rose : AppColors.primary,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    isRevision ? Icons.warning_amber_rounded : Icons.chat_bubble_outline_rounded,
+                    size: 15,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${isRevision ? 'Catatan Revisi Mentor' : 'Catatan Mentor'}: $mentorNote',
+                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Colors.white, height: 1.4),
+                    ),
+                  ),
                 ],
               ),
             ),

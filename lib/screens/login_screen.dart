@@ -52,7 +52,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final user = ApiService.asMap(data['user']);
       final student = ApiService.asMap(user?['student']);
       final status = (student?['status']?.toString() ?? 'APPROVED').toUpperCase();
-      if (status != 'APPROVED') {
+      if (!['APPROVED', 'COMPLETED'].contains(status)) {
         await ApiService.instance.savePendingProfile(
           {
             'name': user?['name']?.toString() ?? _emailCtrl.text.trim().split('@').first,
@@ -295,11 +295,10 @@ class _LoginScreenState extends State<LoginScreen> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        AppTextField(
+                                        AppAuthInputField(
                                           controller: _emailCtrl,
-                                          label: 'ALAMAT EMAIL',
-                                          requiredMark: true,
-                                          prefixIcon: Icons.mail_outline_rounded,
+                                          label: 'Email',
+                                          prefixIcon: Icons.mail_rounded,
                                           hintText: 'siswa@griyasoft.id',
                                           keyboardType: TextInputType.emailAddress,
                                           autofillHints: const [AutofillHints.email, AutofillHints.username],
@@ -308,13 +307,12 @@ class _LoginScreenState extends State<LoginScreen> {
                                           onChanged: (_) => setState(() {}),
                                           onSubmitted: (_) => _passFocus.requestFocus(),
                                         ),
-                                        const SizedBox(height: 15),
-                                        AppTextField(
+                                        const SizedBox(height: 16),
+                                        AppAuthInputField(
                                           controller: _passCtrl,
                                           focusNode: _passFocus,
-                                          label: 'KATA SANDI / PASSWORD',
-                                          requiredMark: true,
-                                          prefixIcon: Icons.key_rounded,
+                                          label: 'Kata Sandi',
+                                          prefixIcon: Icons.lock_rounded,
                                           hintText: 'Masukkan kata sandi',
                                           isPassword: true,
                                           autofillHints: const [AutofillHints.password],
