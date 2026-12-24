@@ -9,6 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../screens/selfie_camera_screen.dart';
 import 'api_service.dart';
 import 'avatar_store.dart';
+import 'image_cache.dart';
 import 'notification_service.dart';
 import 'theme.dart';
 
@@ -2775,18 +2776,15 @@ class _FullScreenImagePage extends StatelessWidget {
                       width: double.infinity,
                       height: double.infinity,
                     )
-                  : Image.network(
-                      imageUrl!,
+                  : AppCachedImage(
+                      url: imageUrl!,
                       fit: BoxFit.contain,
                       width: double.infinity,
                       height: double.infinity,
-                      loadingBuilder: (_, child, progress) {
-                        if (progress == null) return child;
-                        return const Center(
-                          child: AppLoadingIndicator(color: AppColors.lime),
-                        );
-                      },
-                      errorBuilder: (_, _, _) => const Column(
+                      placeholder: const Center(
+                        child: AppLoadingIndicator(color: AppColors.lime),
+                      ),
+                      errorWidget: const Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.broken_image_outlined, size: 48, color: Colors.white54),

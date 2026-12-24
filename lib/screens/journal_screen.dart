@@ -19,6 +19,9 @@ class JournalScreen extends StatefulWidget {
 class _JournalScreenState extends State<JournalScreen> {
   bool _loading = true;
   List<dynamic> _journals = [];
+  String _period = 'all'; // all | week | month
+  String _statusFilter = 'ALL'; // ALL | PENDING | APPROVED | REVISION
+  final _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -27,12 +30,23 @@ class _JournalScreenState extends State<JournalScreen> {
     _loadJournals();
   }
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadJournals({bool showFullLoader = true}) async {
     if (showFullLoader && mounted) setState(() => _loading = true);
     try {
-      final list = await ApiService.instance.getJournals();
+      final list = await ApiService.instance.getJournals(
+        period: _period,
+        status: _statusFilter,
+        search: _searchCtrl.text.trim(),
+      );
       if (mounted) setState(() => _journals = list);
-    } catch (_) {
+    } catch (e) {
+      if (mounted && !showFullLoader) AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -177,14 +191,139 @@ class _JournalScreenState extends State<JournalScreen> {
                     ),
 
                     Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: TextField(
+                              controller: _searchCtrl,
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (_) => _loadJournals(showFullLoader: false),
+                              onChanged: (_) => setState(() {}),
+                              decoration: InputDecoration(
+                                hintText: 'Cari judul, aktivitas, atau catatan...',
+                                hintStyle: const TextStyle(fontSize: 13, color: AppColors.textMuted),
+                                prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppColors.textMuted),
+                                suffixIcon: _searchCtrl.text.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
+                                        onPressed: () {
+                                          _searchCtrl.clear();
+                                          _loadJournals(showFullLoader: false);
+                                        },
+                                      )
+                                    : IconButton(
+                                        icon: const Icon(Icons.arrow_forward_rounded, size: 18, color: AppColors.primary),
+                                        onPressed: () => _loadJournals(showFullLoader: false),
+                                      ),
+                                border: InputBorder.none,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final opt in const [
+                                  ('all', 'Semua'),
+                                  ('week', 'Mingguan'),
+                                  ('month', 'Bulanan'),
+                                ]) ...[
+                                  BouncyTap(
+                                    onTap: () {
+                                      if (_period == opt.$1) return;
+                                      setState(() => _period = opt.$1);
+                                      _loadJournals(showFullLoader: false);
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: _period == opt.$1 ? AppColors.charcoal : Colors.white,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        opt.$2,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: _period == opt.$1 ? AppColors.lime : AppColors.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                ],
+                                Container(width: 1, height: 18, color: AppColors.hairline, margin: const EdgeInsets.symmetric(horizontal: 4)),
+                                for (final opt in const [
+                                  ('ALL', 'Semua Status'),
+                                  ('PENDING', 'Menunggu'),
+                                  ('APPROVED', 'Disetujui'),
+                                  ('REVISION', 'Revisi'),
+                                ]) ...[
+                                  const SizedBox(width: 6),
+                                  BouncyTap(
+                                    onTap: () {
+                                      if (_statusFilter == opt.$1) return;
+                                      setState(() => _statusFilter = opt.$1);
+                                      _loadJournals(showFullLoader: false);
+                                    },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: _statusFilter == opt.$1 ? AppColors.primary : Colors.white,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        opt.$2,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: _statusFilter == opt.$1 ? Colors.white : AppColors.textMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    Padding(
                       padding: const EdgeInsets.all(16),
                       child: _journals.isEmpty
                           ? AppEmptyStateCard(
                               assetPath: 'assets/characters/journal_notes.svg',
-                              title: 'Belum ada jurnal PKL',
-                              subtitle: 'Catat aktivitas & pembelajaran harian kamu supaya penilaian PKL makin maksimal.',
-                              actionLabel: 'Tulis Jurnal Pertama',
-                              onAction: _openCreateForm,
+                              title: _searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL'
+                                  ? 'Tidak ada jurnal yang cocok'
+                                  : 'Belum ada jurnal PKL',
+                              subtitle: _searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL'
+                                  ? 'Coba ubah filter periode, status, atau kata kunci pencarian.'
+                                  : 'Catat aktivitas & pembelajaran harian kamu supaya penilaian PKL makin maksimal.',
+                              actionLabel: _searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL'
+                                  ? 'Reset Filter'
+                                  : 'Tulis Jurnal Pertama',
+                              onAction: () {
+                                if (_searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL') {
+                                  setState(() {
+                                    _searchCtrl.clear();
+                                    _period = 'all';
+                                    _statusFilter = 'ALL';
+                                  });
+                                  _loadJournals(showFullLoader: false);
+                                } else {
+                                  _openCreateForm();
+                                }
+                              },
                             )
                           : Column(
                               children: [
@@ -318,45 +457,6 @@ class _JournalCard extends StatelessWidget {
           Text(entry['title']?.toString() ?? '-', style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900, letterSpacing: -0.3, color: AppColors.charcoal)),
           const SizedBox(height: 4),
           Text(entry['activity']?.toString() ?? '-', maxLines: 4, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: AppColors.textMuted, height: 1.48)),
-          if (photoUrl.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            GestureDetector(
-              onTap: () => showFullScreenImageViewer(
-                context,
-                imageUrl: photoUrl,
-                title: entry['title']?.toString() ?? 'Dokumentasi Jurnal',
-                subtitle: entry['date']?.toString(),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: Stack(
-                  children: [
-                    Image.network(
-                      photoUrl,
-                      height: 150,
-                      width: double.infinity,
-                      cacheWidth: 720,
-                      gaplessPlayback: true,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                    ),
-                    Positioned(
-                      right: 8,
-                      bottom: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: AppColors.charcoal.withValues(alpha: 0.78),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: const Icon(Icons.fullscreen_rounded, size: 15, color: AppColors.lime),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
           if (hasObstacles || hasProgress) ...[
             const SizedBox(height: 10),
             Container(
@@ -414,6 +514,53 @@ class _JournalCard extends StatelessWidget {
               ),
             ),
           ],
+          if (photoUrl.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Divider(height: 1, color: AppColors.hairline),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.attachment_rounded, size: 14, color: AppColors.textMuted),
+                    SizedBox(width: 5),
+                    Text(
+                      'Lampiran dokumentasi',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.textMuted),
+                    ),
+                  ],
+                ),
+                BouncyTap(
+                  onTap: () => showFullScreenImageViewer(
+                    context,
+                    imageUrl: photoUrl,
+                    title: entry['title']?.toString() ?? 'Dokumentasi Jurnal',
+                    subtitle: entry['date']?.toString(),
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.charcoal,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.photo_outlined, size: 14, color: AppColors.lime),
+                        SizedBox(width: 6),
+                        Text(
+                          'Lihat Foto',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppColors.lime),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -440,12 +587,14 @@ class _JournalFormPageState extends State<_JournalFormPage> {
   XFile? _photo;
   Uint8List? _photoBytes;
   bool _submitting = false;
+  late String _idempotencyKey;
 
   bool get _isEdit => widget.initialJournal != null;
 
   @override
   void initState() {
     super.initState();
+    _idempotencyKey = ApiService.newIdempotencyKey();
     final init = widget.initialJournal;
     if (init != null) {
       _titleCtrl.text = init['title']?.toString() ?? '';
@@ -472,6 +621,7 @@ class _JournalFormPageState extends State<_JournalFormPage> {
   String _fmtDate(DateTime dt) => '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
 
   Future<void> _submit() async {
+    if (_submitting) return;
     if (_activityCtrl.text.trim().isEmpty) {
       AppTopToast.error(context, 'Laporan kegiatan hari ini wajib diisi.');
       return;
@@ -495,6 +645,7 @@ class _JournalFormPageState extends State<_JournalFormPage> {
               progress: _progressCtrl.text.trim(),
               date: _fmtDate(_date),
               photo: _photo,
+              idempotencyKey: _idempotencyKey,
             );
       if (!mounted) return;
       await showActionSuccessDialog(

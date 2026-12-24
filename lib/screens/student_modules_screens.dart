@@ -8,6 +8,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../core/api_service.dart';
 import '../core/avatar_store.dart';
+import '../core/image_cache.dart';
 import '../core/notification_service.dart';
 import '../core/theme.dart';
 import '../core/update_checker.dart';
@@ -354,6 +355,9 @@ class LeaveScreen extends StatefulWidget {
 class _LeaveScreenState extends State<LeaveScreen> {
   bool _loading = true;
   List<dynamic> _leaves = [];
+  String _period = 'all'; // all | week | month
+  String _statusFilter = 'ALL'; // ALL | IZIN | SAKIT
+  final _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -362,20 +366,26 @@ class _LeaveScreenState extends State<LeaveScreen> {
     _loadLeaves();
   }
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadLeaves({bool showFullLoader = true}) async {
     if (showFullLoader && mounted) setState(() => _loading = true);
     try {
-      final res = await ApiService.instance.getAttendanceHistory();
-      final all = ApiService.asList(res['data']);
+      final res = await ApiService.instance.getLeaves(
+        period: _period,
+        status: _statusFilter,
+        search: _searchCtrl.text.trim(),
+      );
+      final list = ApiService.asList(res['data']);
       if (mounted) {
-        setState(() {
-          _leaves = all.where((e) {
-            final st = ApiService.asMap(e)?['status']?.toString();
-            return st == 'IZIN' || st == 'SAKIT';
-          }).toList();
-        });
+        setState(() => _leaves = list);
       }
-    } catch (_) {
+    } catch (e) {
+      if (mounted && !showFullLoader) AppTopToast.error(context, e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -388,14 +398,18 @@ class _LeaveScreenState extends State<LeaveScreen> {
     if (saved == true) _loadLeaves(showFullLoader: false);
   }
 
-  Future<void> _deleteLeave(Map<String, dynamic> item) async {
-    final id = ApiService.asInt(item['id']);
-    if (id <= 0) return;
+  Future<void> _deleteLeaveGroup(List<Map<String, dynamic>> group) async {
+    if (group.isEmpty) return;
+    final first = group.first;
+    final last = group.last;
+    final rangeText = group.length > 1
+        ? '${group.length} hari (${_fmtShortDate(last['date']?.toString())} – ${_fmtShortDate(first['date']?.toString())})'
+        : 'tanggal ${_fmtShortDate(first['date']?.toString())}';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Hapus Pengajuan?', style: TextStyle(fontWeight: FontWeight.w800)),
-        content: Text('Pengajuan ${item['status'] ?? 'izin'} tanggal ${item['date'] ?? '-'} akan dihapus.'),
+        content: Text('Pengajuan ${first['status'] ?? 'izin'} $rangeText akan dihapus.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
           FilledButton(
@@ -408,17 +422,76 @@ class _LeaveScreenState extends State<LeaveScreen> {
     );
     if (ok != true || !mounted) return;
     try {
-      final res = await ApiService.instance.deleteLeave(id);
+      for (final item in group) {
+        final id = ApiService.asInt(item['id']);
+        if (id > 0) await ApiService.instance.deleteLeave(id);
+      }
       if (!mounted) return;
-      AppTopToast.success(context, res['message']?.toString() ?? 'Pengajuan dihapus.');
+      AppTopToast.success(context, 'Pengajuan izin/sakit berhasil dihapus.');
       _loadLeaves(showFullLoader: false);
     } catch (e) {
       if (mounted) AppTopToast.error(context, e.toString());
     }
   }
 
+  String _fmtShortDate(String? raw) {
+    final dt = DateTime.tryParse(raw ?? '');
+    if (dt == null) return raw ?? '-';
+    const months = ['', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return '${dt.day} ${months[dt.month]} ${dt.year}';
+  }
+
+  String _attachmentKey(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return '';
+    final uri = Uri.tryParse(rawUrl.trim());
+    return uri?.path ?? rawUrl.trim();
+  }
+
+  /// Groups consecutive daily leave rows sharing the same status, notes, and attachment
+  /// so a single 3-day leave submission renders as 1 clean card instead of 3 duplicate cards.
+  List<List<Map<String, dynamic>>> _groupLeaves(List<dynamic> rawList) {
+    final rows = rawList
+        .map((e) => ApiService.asMap(e))
+        .whereType<Map<String, dynamic>>()
+        .toList()
+      ..sort((a, b) {
+        final da = DateTime.tryParse(a['date']?.toString() ?? '') ?? DateTime(1970);
+        final db = DateTime.tryParse(b['date']?.toString() ?? '') ?? DateTime(1970);
+        return db.compareTo(da);
+      });
+
+    final groups = <List<Map<String, dynamic>>>[];
+    for (final row in rows) {
+      final rowDate = DateTime.tryParse(row['date']?.toString() ?? '');
+      final rowStatus = (row['status']?.toString() ?? '').toUpperCase();
+      final rowNotes = (row['notes']?.toString() ?? '').trim();
+      final rowAtt = _attachmentKey(row['attachment_url']?.toString());
+
+      if (groups.isNotEmpty && rowDate != null) {
+        final lastGroup = groups.last;
+        final prev = lastGroup.last;
+        final prevDate = DateTime.tryParse(prev['date']?.toString() ?? '');
+        final prevStatus = (prev['status']?.toString() ?? '').toUpperCase();
+        final prevNotes = (prev['notes']?.toString() ?? '').trim();
+        final prevAtt = _attachmentKey(prev['attachment_url']?.toString());
+
+        final diffDays = prevDate != null ? prevDate.difference(rowDate).inDays : 99;
+        if (diffDays <= 1 &&
+            rowStatus == prevStatus &&
+            rowNotes == prevNotes &&
+            rowAtt == prevAtt) {
+          lastGroup.add(row);
+          continue;
+        }
+      }
+      groups.add([row]);
+    }
+    return groups;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final groupedLeaves = _groupLeaves(_leaves);
     final content = MobileMaxWidth(
       child: _loading
           ? const Center(child: AppLoadingIndicator())
@@ -467,8 +540,8 @@ class _LeaveScreenState extends State<LeaveScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text('${_leaves.length} Pengajuan', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3)),
-                                    const Text('Riwayat izin & sakit tercatat', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.charcoal)),
+                                    Text('${groupedLeaves.length} Pengajuan', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: AppColors.charcoal, letterSpacing: -0.3)),
+                                    Text('${_leaves.length} hari tercatat', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.charcoal)),
                                   ],
                                 ),
                               ),
@@ -495,23 +568,152 @@ class _LeaveScreenState extends State<LeaveScreen> {
                     ),
                   ),
                   Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: TextField(
+                            controller: _searchCtrl,
+                            textInputAction: TextInputAction.search,
+                            onSubmitted: (_) => _loadLeaves(showFullLoader: false),
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              hintText: 'Cari alasan atau tanggal izin...',
+                              hintStyle: const TextStyle(fontSize: 13, color: AppColors.textMuted),
+                              prefixIcon: const Icon(Icons.search_rounded, size: 20, color: AppColors.textMuted),
+                              suffixIcon: _searchCtrl.text.isNotEmpty
+                                  ? IconButton(
+                                      icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textMuted),
+                                      onPressed: () {
+                                        _searchCtrl.clear();
+                                        _loadLeaves(showFullLoader: false);
+                                      },
+                                    )
+                                  : IconButton(
+                                      icon: const Icon(Icons.arrow_forward_rounded, size: 18, color: AppColors.primary),
+                                      onPressed: () => _loadLeaves(showFullLoader: false),
+                                    ),
+                              border: InputBorder.none,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final opt in const [
+                                ('all', 'Semua'),
+                                ('week', 'Mingguan'),
+                                ('month', 'Bulanan'),
+                              ]) ...[
+                                BouncyTap(
+                                  onTap: () {
+                                    if (_period == opt.$1) return;
+                                    setState(() => _period = opt.$1);
+                                    _loadLeaves(showFullLoader: false);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: _period == opt.$1 ? AppColors.charcoal : Colors.white,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      opt.$2,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: _period == opt.$1 ? AppColors.lime : AppColors.textMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                              Container(width: 1, height: 18, color: AppColors.hairline, margin: const EdgeInsets.symmetric(horizontal: 4)),
+                              for (final opt in const [
+                                ('ALL', 'Semua Jenis'),
+                                ('IZIN', 'Izin'),
+                                ('SAKIT', 'Sakit'),
+                              ]) ...[
+                                const SizedBox(width: 6),
+                                BouncyTap(
+                                  onTap: () {
+                                    if (_statusFilter == opt.$1) return;
+                                    setState(() => _statusFilter = opt.$1);
+                                    _loadLeaves(showFullLoader: false);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: _statusFilter == opt.$1 ? AppColors.primary : Colors.white,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      opt.$2,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: _statusFilter == opt.$1 ? Colors.white : AppColors.textMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
                     padding: const EdgeInsets.all(16),
                     child: _leaves.isEmpty
                         ? AppEmptyStateCard(
                             assetPath: 'assets/characters/leave.svg',
-                            title: 'Belum ada pengajuan izin',
-                            subtitle: 'Ajukan izin atau sakit dengan menyertakan alasan dan surat keterangan jika diperlukan.',
-                            actionLabel: 'Buat Pengajuan',
-                            onAction: () => _openForm(),
+                            title: _searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL'
+                                ? 'Tidak ada pengajuan yang cocok'
+                                : 'Belum ada pengajuan izin',
+                            subtitle: _searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL'
+                                ? 'Coba ubah filter periode, jenis, atau kata kunci pencarian.'
+                                : 'Ajukan izin atau sakit dengan menyertakan alasan dan surat keterangan jika diperlukan.',
+                            actionLabel: _searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL'
+                                ? 'Reset Filter'
+                                : 'Buat Pengajuan',
+                            onAction: () {
+                              if (_searchCtrl.text.trim().isNotEmpty || _period != 'all' || _statusFilter != 'ALL') {
+                                setState(() {
+                                  _searchCtrl.clear();
+                                  _period = 'all';
+                                  _statusFilter = 'ALL';
+                                });
+                                _loadLeaves(showFullLoader: false);
+                              } else {
+                                _openForm();
+                              }
+                            },
                           )
                         : Column(
                             children: [
-                              for (var i = 0; i < _leaves.length; i++) ...[
+                              for (var i = 0; i < groupedLeaves.length; i++) ...[
                                 Builder(builder: (_) {
-                                  final item = ApiService.asMap(_leaves[i]) ?? const <String, dynamic>{};
+                                  final group = groupedLeaves[i];
+                                  final item = group.first; // newest date
+                                  final earliest = group.last; // oldest date
+                                  final isMultiDay = group.length > 1;
                                   final isSick = item['status'] == 'SAKIT';
                                   final rawAttUrl = item['attachment_url']?.toString().trim() ?? '';
                                   final attUrl = rawAttUrl.isNotEmpty ? ApiService.instance.resolveMediaUrl(rawAttUrl) : '';
+                                  final dateLabel = isMultiDay
+                                      ? '${_fmtShortDate(earliest['date']?.toString())} – ${_fmtShortDate(item['date']?.toString())}'
+                                      : _fmtShortDate(item['date']?.toString());
                                   return Container(
                                     padding: const EdgeInsets.all(16),
                                     decoration: BoxDecoration(
@@ -538,22 +740,43 @@ class _LeaveScreenState extends State<LeaveScreen> {
                                                 ),
                                               ),
                                             ),
+                                            if (isMultiDay) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.lime,
+                                                  borderRadius: BorderRadius.circular(999),
+                                                ),
+                                                child: Text(
+                                                  '${group.length} Hari',
+                                                  style: const TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: AppColors.charcoal,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                             const SizedBox(width: 8),
                                             Expanded(
                                               child: Text(
-                                                item['date']?.toString() ?? '-',
+                                                dateLabel,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.textMuted),
                                               ),
                                             ),
-                                            IconButton(
-                                              visualDensity: VisualDensity.compact,
-                                              icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
-                                              onPressed: () => _openForm(initial: item),
-                                            ),
+                                            if (!isMultiDay)
+                                              IconButton(
+                                                visualDensity: VisualDensity.compact,
+                                                icon: const Icon(Icons.edit_outlined, size: 18, color: AppColors.primary),
+                                                onPressed: () => _openForm(initial: item),
+                                              ),
                                             IconButton(
                                               visualDensity: VisualDensity.compact,
                                               icon: const Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.rose),
-                                              onPressed: () => _deleteLeave(item),
+                                              onPressed: () => _deleteLeaveGroup(group),
                                             ),
                                           ],
                                         ),
@@ -563,47 +786,57 @@ class _LeaveScreenState extends State<LeaveScreen> {
                                           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.charcoal, height: 1.4),
                                         ),
                                         if (attUrl.isNotEmpty) ...[
+                                          const SizedBox(height: 12),
+                                          const Divider(height: 1, color: AppColors.hairline),
                                           const SizedBox(height: 10),
-                                          GestureDetector(
-                                            onTap: () => showFullScreenImageViewer(
-                                              context,
-                                              imageUrl: attUrl,
-                                              title: 'Lampiran ${item['status'] ?? 'Izin'}',
-                                              subtitle: item['date']?.toString(),
-                                            ),
-                                            child: ClipRRect(
-                                              borderRadius: BorderRadius.circular(14),
-                                              child: Stack(
+                                          Row(
+                                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              const Row(
+                                                mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  Image.network(
-                                                    attUrl,
-                                                    height: 130,
-                                                    width: double.infinity,
-                                                    fit: BoxFit.cover,
-                                                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                                                  ),
-                                                  Positioned(
-                                                    right: 8,
-                                                    bottom: 8,
-                                                    child: Container(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                                      decoration: BoxDecoration(
-                                                        color: AppColors.charcoal.withValues(alpha: 0.78),
-                                                        borderRadius: BorderRadius.circular(999),
-                                                      ),
-                                                      child: const Icon(Icons.fullscreen_rounded, size: 15, color: AppColors.lime),
-                                                    ),
+                                                  Icon(Icons.attach_file_rounded, size: 14, color: AppColors.textMuted),
+                                                  SizedBox(width: 4),
+                                                  Text(
+                                                    'Bukti surat / foto',
+                                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.textMuted),
                                                   ),
                                                 ],
                                               ),
-                                            ),
+                                              BouncyTap(
+                                                onTap: () => showFullScreenImageViewer(
+                                                  context,
+                                                  imageUrl: attUrl,
+                                                  title: 'Lampiran ${item['status'] ?? 'Izin'}',
+                                                  subtitle: dateLabel,
+                                                ),
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                                  decoration: BoxDecoration(
+                                                    color: AppColors.charcoal,
+                                                    borderRadius: BorderRadius.circular(999),
+                                                  ),
+                                                  child: const Row(
+                                                    mainAxisSize: MainAxisSize.min,
+                                                    children: [
+                                                      Icon(Icons.photo_outlined, size: 14, color: AppColors.lime),
+                                                      SizedBox(width: 6),
+                                                      Text(
+                                                        'Lihat Lampiran',
+                                                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, color: AppColors.lime),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ],
                                       ],
                                     ),
                                   );
                                 }),
-                                if (i < _leaves.length - 1) const SizedBox(height: 10),
+                                if (i < groupedLeaves.length - 1) const SizedBox(height: 10),
                               ],
                             ],
                           ),
@@ -639,12 +872,14 @@ class _LeaveFormPageState extends State<_LeaveFormPage> {
   XFile? _attachment;
   Uint8List? _attachmentBytes;
   bool _submitting = false;
+  late String _idempotencyKey;
 
   bool get _isEdit => widget.initialLeave != null;
 
   @override
   void initState() {
     super.initState();
+    _idempotencyKey = ApiService.newIdempotencyKey();
     final init = widget.initialLeave;
     if (init != null) {
       _status = init['status']?.toString() == 'SAKIT' ? 'SAKIT' : 'IZIN';
@@ -666,6 +901,7 @@ class _LeaveFormPageState extends State<_LeaveFormPage> {
   String _fmtDate(DateTime dt) => '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
 
   Future<void> _submit() async {
+    if (_submitting) return;
     if (_notesCtrl.text.trim().length < 5) {
       AppTopToast.error(context, 'Alasan pengajuan minimal 5 karakter.');
       return;
@@ -686,6 +922,7 @@ class _LeaveFormPageState extends State<_LeaveFormPage> {
               startDate: _fmtDate(_startDate),
               endDate: _fmtDate(_endDate),
               attachment: _attachment,
+              idempotencyKey: _idempotencyKey,
             );
       if (!mounted) return;
       await showActionSuccessDialog(
@@ -2171,12 +2408,12 @@ class _TestimonialScreenState extends State<TestimonialScreen> {
                                 ),
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(14),
-                                  child: Image.network(
-                                    photoUrl,
+                                  child: AppCachedImage(
+                                    url: photoUrl,
                                     height: 120,
                                     width: double.infinity,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                    errorWidget: const SizedBox.shrink(),
                                   ),
                                 ),
                               ),

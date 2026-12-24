@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -64,7 +65,9 @@ class ApiService {
     try {
       return await fn().timeout(timeout);
     } on TimeoutException {
-      throw ApiException('Koneksi ke server lambat (timeout). Periksa jaringan Anda.');
+      throw ApiException('Koneksi ke server lambat (timeout). Periksa jaringan Anda lalu coba lagi.');
+    } on http.ClientException {
+      throw ApiException('Tidak dapat terhubung ke server. Periksa koneksi internet Anda.');
     }
   }
 
@@ -82,8 +85,16 @@ class ApiService {
       final streamed = await _client.send(req).timeout(_uploadTimeout);
       return await http.Response.fromStream(streamed).timeout(_uploadTimeout);
     } on TimeoutException {
-      throw ApiException('Upload ke server melebihi batas waktu. Coba lagi saat koneksi stabil.');
+      throw ApiException('Upload ke server melebihi batas waktu. Pastikan jaringan stabil sebelum mencoba lagi.');
+    } on http.ClientException {
+      throw ApiException('Koneksi terputus saat mengunggah data. Periksa jaringan Anda.');
     }
+  }
+
+  static String newIdempotencyKey() {
+    final rng = Random.secure();
+    final randHex = List.generate(8, (_) => rng.nextInt(16).toRadixString(16)).join();
+    return '${DateTime.now().microsecondsSinceEpoch}-$randHex';
   }
 
   /// Defensive JSON helpers preventing runtime type-cast crashes (e.g. PHP `[]` vs `{}` or numeric strings).
@@ -345,7 +356,7 @@ class ApiService {
       return body;
     }
 
-    String message = body['message']?.toString() ?? 'Terjadi kesalahan (${res.statusCode})';
+    String message = body['message']?.toString() ?? '';
     if (body['errors'] is Map<String, dynamic>) {
       final errors = body['errors'] as Map<String, dynamic>;
       for (final val in errors.values) {
@@ -354,6 +365,29 @@ class ApiService {
           break;
         }
       }
+    }
+
+    final lower = message.toLowerCase();
+    if (lower.contains('sqlstate') ||
+        lower.contains('integrity constraint') ||
+        lower.contains('unique constraint') ||
+        lower.contains('duplicate entry') ||
+        lower.contains('queryexception')) {
+      if (lower.contains('attendances')) {
+        message = 'Sudah ada catatan presensi atau izin pada tanggal tersebut. Gunakan tombol Edit untuk mengubah.';
+      } else {
+        message = 'Data tersebut sudah tercatat atau terjadi kendala di server. Silakan periksa kembali.';
+      }
+    } else if (lower.contains('<!doctype') || lower.contains('<html')) {
+      message = 'Terjadi gangguan pada server (${res.statusCode}). Silakan coba lagi.';
+    } else if (res.statusCode == 404) {
+      if (message.isEmpty || lower.contains('no query results')) {
+        message = 'Data tidak ditemukan atau sudah dihapus.';
+      }
+    } else if (message.isEmpty || lower.contains('no query results')) {
+      message = res.statusCode == 429
+          ? 'Permintaan masih diproses. Tunggu sebentar sebelum mencoba lagi.'
+          : 'Terjadi kesalahan (${res.statusCode}).';
     }
     throw ApiException(message, statusCode: res.statusCode);
   }
@@ -517,16 +551,36 @@ class ApiService {
     return _parseResponse(res);
   }
 
+  Future<Map<String, dynamic>> getLeaves({
+    String? period,
+    String? status,
+    String? search,
+  }) async {
+    final base = await getBaseUrl();
+    final params = <String, String>{};
+    if (period != null && period.isNotEmpty && period != 'all') params['period'] = period;
+    if (status != null && status.isNotEmpty && status != 'ALL') params['status'] = status;
+    if (search != null && search.trim().isNotEmpty) params['search'] = search.trim();
+    final uri = Uri.parse('$base/attendance/leaves').replace(queryParameters: params.isEmpty ? null : params);
+    final res = await _get(uri, headers: await _headers());
+    return _parseResponse(res);
+  }
+
   Future<Map<String, dynamic>> submitLeave({
     required String status,
     required String notes,
     String? startDate,
     String? endDate,
     XFile? attachment,
+    String? idempotencyKey,
   }) async {
     final base = await getBaseUrl();
     final req = http.MultipartRequest('POST', Uri.parse('$base/attendance/leave'));
     req.headers.addAll(await _headers());
+    if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
+      req.headers['X-Idempotency-Key'] = idempotencyKey;
+      req.fields['idempotency_key'] = idempotencyKey;
+    }
     req.fields['status'] = status;
     req.fields['notes'] = notes;
     if (startDate != null && startDate.isNotEmpty) {
@@ -572,9 +626,18 @@ class ApiService {
     return _parseResponse(res);
   }
 
-  Future<List<dynamic>> getJournals() async {
+  Future<List<dynamic>> getJournals({
+    String? period,
+    String? status,
+    String? search,
+  }) async {
     final base = await getBaseUrl();
-    final res = await _get(Uri.parse('$base/student/journals'), headers: await _headers());
+    final params = <String, String>{};
+    if (period != null && period.isNotEmpty && period != 'all') params['period'] = period;
+    if (status != null && status.isNotEmpty && status != 'ALL') params['status'] = status;
+    if (search != null && search.trim().isNotEmpty) params['search'] = search.trim();
+    final uri = Uri.parse('$base/student/journals').replace(queryParameters: params.isEmpty ? null : params);
+    final res = await _get(uri, headers: await _headers());
     return asList(_parseResponse(res)['data']);
   }
 
@@ -585,10 +648,15 @@ class ApiService {
     String? progress,
     String? date,
     XFile? photo,
+    String? idempotencyKey,
   }) async {
     final base = await getBaseUrl();
     final req = http.MultipartRequest('POST', Uri.parse('$base/student/journals'));
     req.headers.addAll(await _headers());
+    if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
+      req.headers['X-Idempotency-Key'] = idempotencyKey;
+      req.fields['idempotency_key'] = idempotencyKey;
+    }
     if (title != null && title.trim().isNotEmpty) req.fields['title'] = title.trim();
     req.fields['activity'] = activity;
     if (obstacles != null && obstacles.trim().isNotEmpty) req.fields['obstacles'] = obstacles.trim();

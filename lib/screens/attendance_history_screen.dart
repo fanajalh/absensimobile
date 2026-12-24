@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/api_service.dart';
+import '../core/image_cache.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 
@@ -108,7 +109,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                               borderRadius: BorderRadius.circular(16),
                               child: AspectRatio(
                                 aspectRatio: 1.2,
-                                child: Image.network(inUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined))),
+                                child: AppCachedImage(url: inUrl, fit: BoxFit.cover, errorWidget: const Center(child: Icon(Icons.broken_image_outlined))),
                               ),
                             ),
                           ),
@@ -134,7 +135,7 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                               borderRadius: BorderRadius.circular(16),
                               child: AspectRatio(
                                 aspectRatio: 1.2,
-                                child: Image.network(outUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined))),
+                                child: AppCachedImage(url: outUrl, fit: BoxFit.cover, errorWidget: const Center(child: Icon(Icons.broken_image_outlined))),
                               ),
                             ),
                           ),
@@ -314,12 +315,12 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                                   );
                                 }
                                 if (primaryPhotoUrl.isNotEmpty) {
-                                  return Image.network(
-                                    primaryPhotoUrl,
+                                  return AppCachedImage(
+                                    url: primaryPhotoUrl,
                                     width: 46,
                                     height: 46,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => const UserAvatarView(size: 46, borderWidth: 0),
+                                    errorWidget: const UserAvatarView(size: 46, borderWidth: 0),
                                   );
                                 }
                                 return const UserAvatarView(size: 46, borderWidth: 0);
@@ -350,10 +351,10 @@ class _AttendanceHistoryScreenState extends State<AttendanceHistoryScreen> {
                                                   color: Colors.white,
                                                   padding: const EdgeInsets.all(1.5),
                                                   child: ClipOval(
-                                                    child: Image.network(
-                                                      outPhotoUrl,
+                                                    child: AppCachedImage(
+                                                      url: outPhotoUrl,
                                                       fit: BoxFit.cover,
-                                                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                                                      errorWidget: const SizedBox.shrink(),
                                                     ),
                                                   ),
                                                 ),

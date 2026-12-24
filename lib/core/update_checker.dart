@@ -129,6 +129,13 @@ class UpdateChecker {
           )
           .timeout(const Duration(seconds: 6));
 
+      if (res.statusCode == 404) {
+        if (!silent && context.mounted) {
+          AppTopToast.info(context, 'Rilis APK belum ditemukan di server.');
+        }
+        return;
+      }
+
       if (res.statusCode < 200 || res.statusCode >= 300) {
         if (!silent && context.mounted) {
           AppTopToast.error(context, 'Gagal mengecek update (HTTP ${res.statusCode}).');

@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 
 import '../core/api_service.dart';
 import '../core/avatar_store.dart';
+import '../core/image_cache.dart';
 import '../core/notification_service.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
@@ -566,12 +567,12 @@ class DashboardScreenState extends State<DashboardScreen> {
                       ? Stack(
                           fit: StackFit.expand,
                           children: [
-                            Image.network(
-                              photoUrl,
+                            AppCachedImage(
+                              url: photoUrl,
                               width: double.infinity,
                               height: 240,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => const Column(
+                              errorWidget: const Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Icon(Icons.verified_user_rounded, size: 42, color: AppColors.emerald),
@@ -1440,14 +1441,13 @@ class _AttendancePreviewTile extends StatelessWidget {
                 color: done ? AppColors.emeraldSoft : Colors.white,
                 alignment: Alignment.center,
                 child: hasPhoto
-                    ? Image.network(
-                        photoUrl!,
+                    ? AppCachedImage(
+                        url: photoUrl!,
                         width: 38,
                         height: 38,
                         cacheWidth: 120,
-                        gaplessPlayback: true,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Icon(Icons.verified_rounded, color: accent, size: 20),
+                        errorWidget: Icon(Icons.verified_rounded, color: accent, size: 20),
                       )
                     : Icon(
                         done ? Icons.verified_rounded : Icons.camera_alt_outlined,
