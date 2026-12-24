@@ -2225,12 +2225,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int _journalsCount = 0;
   String _appVersionLabel = '';
   bool _checkingUpdate = false;
+  bool _soundEnabled = true;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
     _load();
+    NotificationService.instance.isSoundEnabled().then((enabled) {
+      if (mounted) setState(() => _soundEnabled = enabled);
+    });
     UpdateChecker.instance.getLocalVersion().then((info) {
       if (mounted) setState(() => _appVersionLabel = info.displayLabel);
     });
@@ -2604,6 +2608,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       if (mounted) setState(() => _checkingUpdate = false);
                                     }
                                   },
+                          ),
+                          IosGroupedActionRow(
+                            leadingIcon: Icons.notifications_active_outlined,
+                            title: 'Suara & Getar Notifikasi',
+                            trailingWidget: Transform.scale(
+                              scale: 0.85,
+                              child: Switch.adaptive(
+                                value: _soundEnabled,
+                                activeTrackColor: AppColors.primary,
+                                onChanged: (val) async {
+                                  setState(() => _soundEnabled = val);
+                                  await NotificationService.instance.setSoundEnabled(val);
+                                  if (val) {
+                                    NotificationService.instance.playSuccess();
+                                  }
+                                },
+                              ),
+                            ),
+                            showChevron: false,
+                            onTap: () async {
+                              final next = !_soundEnabled;
+                              setState(() => _soundEnabled = next);
+                              await NotificationService.instance.setSoundEnabled(next);
+                              if (next) {
+                                NotificationService.instance.playSuccess();
+                              }
+                            },
                           ),
                           IosGroupedActionRow(
                             leadingIcon: Icons.auto_awesome_rounded,

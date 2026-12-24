@@ -9,6 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../screens/selfie_camera_screen.dart';
 import 'api_service.dart';
 import 'avatar_store.dart';
+import 'notification_service.dart';
 import 'theme.dart';
 
 /// Tactile bouncy scale press widget matching sporty editorial motion language.
@@ -2443,8 +2444,13 @@ Future<void> showActionSuccessDialog(
   required String title,
   required String subtitle,
   String buttonLabel = 'Selesai',
+  bool playSound = true,
 }) async {
-  HapticFeedback.mediumImpact();
+  if (playSound) {
+    NotificationService.instance.playSuccess();
+  } else {
+    HapticFeedback.mediumImpact();
+  }
 
   await Navigator.of(context, rootNavigator: true).push<void>(
     PageRouteBuilder<void>(
@@ -2493,11 +2499,18 @@ Future<void> showAttendanceSuccessDialog(
           ? 'Aktivitas PKL hari ini selesai. Hati-hati di jalan!'
           : 'Semangat menjalani aktivitas PKL hari ini di Griyasoft.');
 
+  if (isLate) {
+    NotificationService.instance.playAbsenLate();
+  } else {
+    NotificationService.instance.playAbsenOnTime();
+  }
+
   await showActionSuccessDialog(
     context,
     badge: isCheckOut ? 'ABSEN PULANG' : 'ABSEN MASUK',
     title: headline,
     subtitle: subtext,
+    playSound: false,
   );
 }
 
